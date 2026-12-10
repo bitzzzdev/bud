@@ -74,3 +74,13 @@ pub async fn run_conversation(db: &Client, id: &str) -> Result<Vec<Value>> {
         })
         .collect())
 }
+
+pub async fn auto_approve(db: &Client) -> Result<bool> {
+    Ok(db
+        .query_opt(
+            "SELECT auto_approve FROM project_policy WHERE singleton",
+            &[],
+        )
+        .await?
+        .is_some_and(|row| row.get(0)))
+}

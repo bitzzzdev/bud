@@ -167,6 +167,10 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/runs/{id}/events", get(events))
         .route("/api/runs/{id}/decision", post(decide))
         .route("/api/runs/{id}/followup", post(followup))
+        .route(
+            "/api/project-policy",
+            get(project_policy).post(save_project_policy),
+        )
         .route("/api/settings", get(get_settings).post(set_preferences))
         .route("/api/settings/{provider}", post(save_provider))
         .route(
@@ -502,7 +506,7 @@ async fn events(
                         cursor=sequence;
                         yield Ok::<_,Infallible>(Event::default().id(sequence.to_string()).data(value.to_string()));
                     }
-                    if empty { tokio::time::sleep(Duration::from_secs(1)).await; }
+                    if empty { tokio::time::sleep(Duration::from_millis(400)).await; }
                 }
                 Err(_) => break,
             }
@@ -907,4 +911,27 @@ async fn open_terminal(
             let _permit = permit;
             crate::terminal::run(web.app, token, socket).await;
         }))
+}
+
+#[derive(Deserialize)]
+struct ProjectPolicy {
+    auto_approve: bool,
+}
+
+async fn project_policy(State(web): State<Web>) -> Api {
+    let enabled = db::auto_approve(&web.app.db).await.map_err(unavailable)?;
+    Ok(Json(
+        json!({"auto_approve": enabled, "available": web.app.config.native.is_some()}),
+    ))
+}
+
+async fn save_project_policy(State(web): State<Web>, Json(input): Json<ProjectPolicy>) -> Api {
+    if input.auto_approve && web.app.config.native.is_none() {
+        return Err(invalid("Enable the native worker first"));
+    }
+    web.app.db.execute(
+        "INSERT INTO project_policy VALUES (true,$1) ON CONFLICT (singleton) DO UPDATE SET auto_approve=EXCLUDED.auto_approve",
+        &[&input.auto_approve],
+    ).await.map_err(unavailable)?;
+    project_policy(State(web)).await
 }

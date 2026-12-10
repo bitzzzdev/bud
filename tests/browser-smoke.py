@@ -33,6 +33,10 @@ class Model(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if "Tool recovery adviser" in body["messages"][0]["content"] or "tool recovery adviser" in body["messages"][0]["content"]:
+            self.send_json({"choices": [{"message": {"content": "Request one read operation."}}]})
+            return
+        assert body["stream"] is True
         assert [tool["function"]["name"] for tool in body["tools"]] == ["project_tool"]
         messages = body["messages"]
         note = str(messages[-1]["content"])
@@ -50,10 +54,28 @@ class Model(BaseHTTPRequestHandler):
             # The browser must be able to send a follow-up while this request is pending.
             threading.Event().wait(30)
             return
-        self.send_json({"choices": [{"message": {"content": text, "tool_calls": [{
-            "id": "fixture-" + action["operation"], "type": "function",
-            "function": {"name": "project_tool", "arguments": json.dumps(action)},
-        }]}}]})
+        call = {"index": 0, "id": "fixture-" + action["operation"],
+                "function": {"name": "project_tool", "arguments": json.dumps(action)}}
+        recovering = any("Tool recovery:" in str(message.get("content")) for message in messages)
+        batch = action["operation"] == "read" and not recovering
+        calls = [call, {**call, "index": 1, "id": "extra"}] if batch else [call]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+
+        def frame(delta):
+            self.wfile.write(("data: " + json.dumps({"choices": [{"delta": delta}]}) + "\n\n").encode())
+            self.wfile.flush()
+
+        frame({"content": text})
+        if batch:
+            marker = fixture_root / "saw-stream"
+            deadline = time.monotonic() + 15
+            while not marker.exists() and time.monotonic() < deadline:
+                time.sleep(.05)
+            assert marker.exists(), "Browser never displayed the partial response"
+        frame({"tool_calls": calls})
+        self.wfile.write(b"data: [DONE]\n\n")
 
     def log_message(self, *_):
         pass
@@ -75,6 +97,7 @@ def wait_http(url):
 
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
+    fixture_root = root
     model = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=model.serve_forever, daemon=True).start()
     project = root / "project"

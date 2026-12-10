@@ -149,6 +149,23 @@ async fn plan(app: &App, run: &Run) -> Result<(), String> {
             worker: Adapter::Bud,
             instruction: run.prompt.clone(),
         };
+        if project.is_some()
+            && run.artifact.is_none()
+            && db::auto_approve(&app.db)
+                .await
+                .map_err(|_| "Could not read project approval policy")?
+        {
+            return change(
+                app,
+                id,
+                "planning",
+                "delegated",
+                "approved",
+                "BUD can start because automatic project approval is enabled.",
+                Some(json!(task)),
+            )
+            .await;
+        }
         let message = if project.is_some() {
             "BUD will work directly in the selected project after approval."
         } else {
@@ -180,8 +197,10 @@ async fn plan(app: &App, run: &Run) -> Result<(), String> {
             .await
             .map_err(|_| "Could not load follow-up messages")?,
     );
-    let reply = provider::completion(
-        &app.http,
+    let reply = provider::live_completion(
+        app,
+        id,
+        "planning",
         &selected,
         json!({"model":run.model,"messages":messages,"stream":false}),
     )

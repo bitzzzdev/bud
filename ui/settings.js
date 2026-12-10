@@ -58,3 +58,26 @@ el("defaults-settings").addEventListener("submit", async (event) => {
     settingStatus("Model preferences saved.");
   } catch (error) { settingStatus(error.message); }
 });
+
+el("show-settings").addEventListener("click", async () => {
+  try {
+    const policy = await api("project-policy");
+    el("project-approval-settings").hidden = !policy.available;
+    el("project-auto-approve").checked = policy.auto_approve;
+  } catch (error) {
+    el("settings-status").textContent = error.message;
+  }
+});
+el("project-approval-settings").addEventListener("submit", async event => {
+  event.preventDefault();
+  event.submitter.disabled = true;
+  try {
+    const policy = await api("project-policy", {auto_approve: el("project-auto-approve").checked});
+    el("project-auto-approve").checked = policy.auto_approve;
+    el("settings-status").textContent = "Project access saved.";
+  } catch (error) {
+    el("settings-status").textContent = error.message;
+  } finally {
+    event.submitter.disabled = false;
+  }
+});

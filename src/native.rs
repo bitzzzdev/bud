@@ -206,8 +206,10 @@ pub async fn run(
             messages.push(json!({"role":"user","content":format!("Owner follow-ups, newest last. Continue the current task in the approved workspace.\n{notes}")}));
         }
         event(app, id, "phase", "Waiting for the model’s next step.").await?;
-        let response = match provider::completion(
-            &app.http,
+        let response = match provider::live_completion(
+            app,
+            id,
+            "working",
             &provider,
             json!({"model":model,"messages":messages,"tools":tools,"stream":false}),
         )
@@ -238,8 +240,28 @@ pub async fn run(
             checkpoint::save(app, id, &state, false).await?;
             continue;
         };
-        if calls.len() != 1 {
-            return Err("Coding model must return a single tool call per step".into());
+        if calls.len() > 1 {
+            let question = format!(
+                "The model proposed {} project tools together. BUD can safely process one at a time. Give a short recovery instruction for retrying one step. No tool has executed.",
+                calls.len()
+            );
+            let recovery = crate::agents::Agent {
+                id: String::new(), name: "Tool recovery".into(), mode: "always".into(),
+                prompt: "You are BUD’s tool recovery adviser. Recommend one safe next step. Never execute tools or broaden permissions.".into(),
+            };
+            let advice = agents::advise(app, &provider, model, &recovery, &question, "").await
+                .unwrap_or_else(|| "Retry with a single project_tool call. Wait for its result before requesting the next tool.".into());
+            let guidance = format!("Tool recovery: {advice}");
+            event(app, id, "supervisor", &guidance).await?;
+            state
+                .history
+                .push(json!({"role":"assistant","content":limit(text, 4000)}));
+            state.history.push(json!({"role":"user","content":format!("{question} {guidance} Use exactly one tool call on the next turn.")}));
+            state.stalls += 1;
+            state.step += 1;
+            trim_history(&mut state.history);
+            checkpoint::save(app, id, &state, false).await?;
+            continue;
         }
         let call = &calls[0];
         let call_id = call["id"]

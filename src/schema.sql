@@ -112,3 +112,8 @@ CREATE TABLE IF NOT EXISTS skill_sources (
     enabled boolean NOT NULL DEFAULT true,
     entries jsonb NOT NULL DEFAULT '[]'::jsonb
 );
+
+CREATE TABLE IF NOT EXISTS project_policy (
+    singleton boolean PRIMARY KEY CHECK (singleton),
+    auto_approve boolean NOT NULL DEFAULT false
+);

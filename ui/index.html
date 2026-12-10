@@ -124,6 +124,12 @@
     <label>Text worker model ID<input id="settings-worker-model"></label>
     <button>Save models</button>
   </form>
+  <form id="project-approval-settings">
+    <h3>Project access</h3>
+    <label class="inline"><input id="project-auto-approve" type="checkbox"> Skip approvals for selected projects</label>
+    <p>BUD can edit a project you select when starting a run. System paths and credential directories stay protected. Attached binaries still require approval.</p>
+    <button type="submit">Save project access</button>
+  </form>
   <p id="settings-status" role="status"></p>
 </dialog>
 <dialog id="skills-dialog" class="workspace-dialog">

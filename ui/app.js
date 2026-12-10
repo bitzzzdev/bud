@@ -164,6 +164,7 @@ function entry(label, content, style = "") {
   article.append(heading, body);
   el("thread").append(article);
   el("thread").scrollTop = el("thread").scrollHeight;
+  return article;
 }
 
 async function listRuns() {
@@ -263,9 +264,21 @@ async function viewRun(id) {
   const events = new EventSource("/api/runs/" + id + "/events");
   stream = events;
   const stateEvents = new Set(["queued", "planning", "working", "delegation", "approved", "paused", "resumed", "delegated", "answer", "completed", "failed", "interrupted", "cancelled", "owner"]);
+  let draft;
   events.onmessage = (message) => {
     if (generation !== selection) return;
     const event = JSON.parse(message.data);
+    if (event.kind === "response_delta") {
+      draft ??= entry("BUD", "", "answer streaming");
+      draft.querySelector("pre").append(event.body);
+      el("thread").scrollTop = el("thread").scrollHeight;
+      return;
+    }
+    if (["response_start", "progress", "answer", "phase", "owner", "cancelled", "paused", "failed", "interrupted"].includes(event.kind)) {
+      draft?.remove();
+      draft = undefined;
+    }
+    if (event.kind === "response_start") return;
     if (event.kind === "working") latestWork = "";
     if (["phase", "tool"].includes(event.kind)) latestWork = event.body;
     if (shownStatus === "working") el("work-label").textContent = latestWork || workStages.working;

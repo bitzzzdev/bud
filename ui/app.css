@@ -127,3 +127,13 @@ fieldset{border:1px solid var(--line);margin:0;padding:10px}
   .new-chat .top{left:0}
   .source-row,.field-grid{grid-template-columns:minmax(0,1fr)}
 }
+
+/* Keep activity visually distinct from messages in the chat column. */
+.rail nav button:hover,.run-item:hover{background:#1b1b1b}
+.new-chat main{background:#131313}
+#welcome h2{font-size:clamp(25px,4vw,38px)}
+#composer{background:#171717;border-color:#393939}
+#composer:focus-within{border-color:#727272}
+.entry.answer pre,.entry.progress pre{line-height:1.7}
+.entry.tool,.entry.supervisor,.entry.command_output{color:#bdbdbd}
+.streaming pre::after{content:"▋";color:#d3d3d3}

@@ -1,4 +1,6 @@
-use crate::{App, artifact::Artifact, command_review, db, provider, settings};
+use crate::{
+    App, agents, artifact::Artifact, command_review, db, provider, settings, skill_sources, skills,
+};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use axum::{
     Json, Router,
@@ -108,6 +110,15 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
                 )
             }),
         )
+        .route(
+            "/workspace.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../ui/workspace.js"),
+                )
+            }),
+        )
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/setup", get(setup))
@@ -122,6 +133,10 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
             "/api/command-review",
             get(review_status).post(set_review_status),
         )
+        .route("/api/skills", get(list_skills).post(save_skill))
+        .route("/api/skill-sources", post(save_sources))
+        .route("/api/agents", get(list_agents).post(save_agent))
+        .route("/api/skill-supervisor", post(save_supervisor))
         .with_state(state.clone())
         .layer(middleware::from_fn_with_state(state.clone(), boundary));
     let listener = tokio::net::TcpListener::bind(&state.app.config.bind).await?;
@@ -327,6 +342,8 @@ struct Create {
     #[serde(default)]
     project: String,
     artifact: Option<Artifact>,
+    #[serde(default)]
+    room: String,
 }
 
 async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
@@ -349,19 +366,20 @@ async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
     if let Some(artifact) = &input.artifact {
         artifact.validate().map_err(invalid)?;
     }
+    validate_room(&input.room)?;
     let artifact = input.artifact.map(|artifact| json!(artifact));
     let id = Uuid::new_v4().to_string();
     web.app.db.execute(
-        "WITH added AS (INSERT INTO runs (id,status,provider,model,prompt,project,artifact) VALUES ($1,'queued',$2,$3,$4,$5,$6) RETURNING id)
+        "WITH added AS (INSERT INTO runs (id,status,provider,model,prompt,project,artifact,room) VALUES ($1,'queued',$2,$3,$4,$5,$6,$7) RETURNING id)
          INSERT INTO events (run_id,kind,body) SELECT id,'queued','Run queued on the VPS' FROM added",
-        &[&id,&input.provider,&model,&prompt,&input.project.trim(),&artifact]
+        &[&id,&input.provider,&model,&prompt,&input.project.trim(),&artifact,&input.room.trim()]
     ).await.map_err(unavailable)?;
     Ok(Json(json!({"id":id})))
 }
 
 async fn detail(State(web): State<Web>, Path(id): Path<String>) -> Api {
     let query = format!(
-        "SELECT {}, task, project, artifact FROM runs WHERE id=$1",
+        "SELECT {}, task, project, artifact, room FROM runs WHERE id=$1",
         db::RUN_FIELDS
     );
     let row = web
@@ -374,9 +392,11 @@ async fn detail(State(web): State<Web>, Path(id): Path<String>) -> Api {
     let task: Option<Value> = row.get(6);
     let project: String = row.get(7);
     let artifact: Option<Value> = row.get(8);
+    let row_room: String = row.get(9);
     let mut details = db::run(row);
     details["artifact"] = json!(artifact);
     details["project"] = json!(project);
+    details["room"] = json!(row_room);
     if details["status"] == "waiting_approval" {
         details["approval"] = task.unwrap_or(Value::Null);
     }
@@ -439,6 +459,7 @@ enum Decision {
     Approve,
     Decline,
     Cancel,
+    Resume,
 }
 #[derive(Deserialize)]
 struct DecisionRequest {
@@ -474,9 +495,22 @@ async fn decide(
         )
         .await
         .map_err(unavailable)?,
+        Decision::Resume => {
+            let count=db.execute(
+                "WITH changed AS (UPDATE runs SET status='delegated' WHERE id=$1 AND status='paused' AND task->>'worker'='bud' RETURNING id),
+                 state AS (UPDATE native_checkpoints SET state=state || jsonb_build_object('stalls',0,'recent_actions','[]'::jsonb,
+                      'activity',CASE WHEN pending THEN 'An action may have been interrupted. Inspect the project before continuing.' ELSE state->>'activity' END,
+                      'verified',CASE WHEN pending THEN false ELSE COALESCE((state->>'verified')::boolean,false) END,
+                      'changed',pending OR COALESCE((state->>'changed')::boolean,false)), pending=false
+                      WHERE run_id IN (SELECT id FROM changed))
+                 INSERT INTO events (run_id,kind,body) SELECT id,'resumed','BUD will continue from its saved progress.' FROM changed",
+                &[&id]
+            ).await.map_err(unavailable)?;
+            count == 1
+        }
         Decision::Cancel => {
             let count=db.execute(
-                "WITH changed AS (UPDATE runs SET status='cancelled' WHERE id=$1 AND status IN ('queued','planning','delegated','working','waiting_approval') RETURNING id)
+                "WITH changed AS (UPDATE runs SET status='cancelled' WHERE id=$1 AND status IN ('queued','planning','delegated','working','waiting_approval','paused') RETURNING id)
                  INSERT INTO events (run_id,kind,body) SELECT id,'cancelled','Cancellation requested. Completed actions remain recorded.' FROM changed",
                 &[&id]
             ).await.map_err(unavailable)?;
@@ -599,4 +633,138 @@ async fn set_review_status(State(web): State<Web>, Json(change): Json<SetReview>
         .await
         .map_err(unavailable)?;
     review_status(State(web)).await
+}
+
+fn validate_room(room: &str) -> Result<(), Failure> {
+    if room.len() > 80 || room.chars().any(char::is_control) {
+        return Err(invalid(
+            "A room name must be at most 80 bytes and contain no control characters",
+        ));
+    }
+    Ok(())
+}
+
+async fn list_skills(State(web): State<Web>) -> Api {
+    Ok(Json(json!({
+        "skills": skills::list(&web.app).await.map_err(unavailable)?,
+        "sources":skill_sources::list(&web.app).await.map_err(unavailable)?
+    })))
+}
+
+async fn save_skill(State(web): State<Web>, Json(skill): Json<skills::Skill>) -> Api {
+    validate_room(&skill.room)?;
+    let name = skill.name.trim();
+    let instructions = skill.instructions.trim();
+    if name.is_empty()
+        || name.len() > 80
+        || instructions.is_empty()
+        || instructions.len() > 4000
+        || skill.triggers.len() > 240
+        || [name, instructions, &skill.triggers]
+            .iter()
+            .any(|value| value.contains('\0'))
+    {
+        return Err(invalid(
+            "Enter a skill name, instructions (up to 4,000 bytes), and optional keywords.",
+        ));
+    }
+    let db = &web.app.db;
+    if skill.id.is_empty() {
+        db.execute("INSERT INTO skills (id,name,triggers,instructions,enabled,room) VALUES($1,$2,$3,$4,$5,$6)",
+            &[&Uuid::new_v4().to_string(),&name,&skill.triggers.trim(),&instructions,&skill.enabled,&skill.room.trim()]).await.map_err(unavailable)?;
+    } else if db
+        .execute(
+            "UPDATE skills SET name=$2,triggers=$3,instructions=$4,enabled=$5,room=$6 WHERE id=$1",
+            &[
+                &skill.id,
+                &name,
+                &skill.triggers.trim(),
+                &instructions,
+                &skill.enabled,
+                &skill.room.trim(),
+            ],
+        )
+        .await
+        .map_err(unavailable)?
+        == 0
+    {
+        return Err(error(StatusCode::NOT_FOUND, "Skill not found"));
+    }
+    list_skills(State(web)).await
+}
+
+async fn save_sources(State(web): State<Web>, Json(source): Json<skill_sources::Input>) -> Api {
+    validate_room(&source.room)?;
+    skill_sources::save(&web.app, source)
+        .await
+        .map_err(|e| invalid(&e))?;
+    list_skills(State(web)).await
+}
+
+async fn list_agents(State(web): State<Web>) -> Api {
+    Ok(Json(json!({
+        "custom":agents::list(&web.app).await.map_err(unavailable)?,
+        "skill_checker":skills::enabled(&web.app).await.map_err(unavailable)?,
+        "use_run_model":skills::use_run_model(&web.app).await.map_err(unavailable)?,
+        "command_checker":command_review::enabled(&web.app).await.map_err(unavailable)?
+    })))
+}
+
+async fn save_agent(State(web): State<Web>, Json(agent): Json<agents::Agent>) -> Api {
+    let name = agent.name.trim();
+    let prompt = agent.prompt.trim();
+    if name.is_empty()
+        || prompt.is_empty()
+        || name.len() > 80
+        || prompt.len() > 4000
+        || name.contains('\0')
+        || prompt.contains('\0')
+        || !matches!(agent.mode.as_str(), "always" | "on_request" | "disabled")
+    {
+        return Err(invalid(
+            "Enter an agent name, prompt (up to 4,000 bytes), and valid activation mode",
+        ));
+    }
+    if agent.id.is_empty() {
+        web.app
+            .db
+            .execute(
+                "INSERT INTO custom_agents (id,name,prompt,mode) VALUES($1,$2,$3,$4)",
+                &[&Uuid::new_v4().to_string(), &name, &prompt, &agent.mode],
+            )
+            .await
+            .map_err(unavailable)?;
+    } else if web
+        .app
+        .db
+        .execute(
+            "UPDATE custom_agents SET name=$2,prompt=$3,mode=$4 WHERE id=$1",
+            &[&agent.id, &name, &prompt, &agent.mode],
+        )
+        .await
+        .map_err(unavailable)?
+        == 0
+    {
+        return Err(error(StatusCode::NOT_FOUND, "Sub-agent not found"));
+    }
+    list_agents(State(web)).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SupervisorSettings {
+    enabled: bool,
+    use_run_model: bool,
+}
+
+async fn save_supervisor(State(web): State<Web>, Json(input): Json<SupervisorSettings>) -> Api {
+    web.app
+        .db
+        .execute(
+            "UPDATE skill_supervisor_settings SET enabled=$1,use_run_model=$2 WHERE singleton",
+            &[&input.enabled, &input.use_run_model],
+        )
+        .await
+        .map_err(unavailable)?;
+    list_agents(State(web)).await
 }

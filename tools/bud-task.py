@@ -27,7 +27,7 @@ def api(path, payload=None):
 
 
 def follow(run):
-    terminal = {"answer", "completed", "failed", "cancelled", "interrupted"}
+    terminal = {"answer", "completed", "failed", "cancelled", "interrupted", "paused"}
     cursor = "0"
     path = "runs/" + run
     while True:

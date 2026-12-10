@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/app.css">
 <script defer src="/app.js"></script>
 <script defer src="/settings.js"></script>
+<script defer src="/workspace.js"></script>
 </head>
 <body>
 <div id="login-view" hidden>
@@ -19,8 +20,15 @@
   </form>
 </div>
 <div id="desk" hidden>
+  <header class="workspace-header">
+    <div class="wordmark"><span aria-hidden="true">⌘</span> BUD <small>Chat</small></div>
+    <nav aria-label="Workspace configuration">
+      <button id="show-skills" class="secondary">Skills &amp; rooms</button>
+      <button id="show-agents" class="secondary">Sub-agents</button>
+      <button id="show-settings" class="secondary">Settings</button>
+    </nav>
+  </header>
   <aside class="rail">
-    <div class="brand"><span aria-hidden="true">⌘</span><div>BUD<small>Agent console</small></div></div>
     <section id="review-banner" class="review-banner" hidden aria-label="Command safety">
       <h2>Command safety</h2>
       <p id="review-status" role="status"></p>
@@ -31,9 +39,9 @@
         <p>The optional background reviewer sends unmatched commands and their resolved arguments to the selected model provider. It can block a command, explain the risk to BUD, and save that verdict for future runs. If it fails to respond, the command is blocked.</p>
       </details>
     </section>
-    <button id="new" class="secondary">New run</button>
-    <section>
-      <h2>Commander model</h2>
+    <button id="new" class="secondary"><span aria-hidden="true">＋</span> New chat</button>
+    <details class="model-settings" id="model-settings">
+      <summary>Model</summary>
       <label>Provider<select id="provider"></select></label>
       <button id="fetch" class="secondary">Fetch models</button>
       <p id="catalog" role="status"></p>
@@ -43,18 +51,20 @@
         <label><input id="tools" type="checkbox"> Tool calling</label>
       </div>
       <label>Model<select id="model"></select></label>
-    </section>
+    </details>
     <section aria-label="Recent runs">
       <div class="section-header"><h2>Recent runs</h2><button id="refresh" class="secondary">Refresh</button></div>
       <div id="runs"></div>
     </section>
-    <button id="show-settings" class="secondary">Settings</button>
     <button id="logout" class="secondary">Sign out</button>
   </aside>
   <main>
     <header class="top">
       <div><h1 id="title">New run</h1><p id="context"></p></div>
-      <button id="cancel" class="secondary" hidden>Cancel run</button>
+      <div class="run-actions">
+        <button id="resume" class="secondary" hidden>Resume</button>
+        <button id="cancel" class="secondary" hidden>Cancel run</button>
+      </div>
     </header>
     <div id="thread" role="log" aria-label="Run activity"></div>
     <div id="approval" hidden>
@@ -66,14 +76,15 @@
     <footer>
       <form id="composer">
         <label class="sr-only" for="prompt">Commander prompt</label>
-        <label id="project-field" hidden>VPS project folder<input id="project" maxlength="512" placeholder="e.g. ATY"></label>
+        <div class="composer-options"><label>Room<input id="run-room" list="known-rooms" maxlength="80" placeholder="General"></label>
+        <datalist id="known-rooms"></datalist><label id="project-field" hidden>VPS project folder<input id="project" maxlength="512" placeholder="e.g. ATY"></label></div>
         <details id="artifact-fields">
           <summary>Attach a GitHub Release binary</summary>
           <label>Release download URL<input id="artifact-url" type="url"></label>
           <label>Expected SHA-256<input id="artifact-sha" pattern="[a-fA-F0-9]{64}"></label>
         </details>
-        <textarea id="prompt" rows="2" maxlength="12000" placeholder="Give the commander a task…" required></textarea>
-        <button id="send" type="submit">Start run</button>
+        <textarea id="prompt" rows="2" maxlength="12000" placeholder="Message BUD…" required></textarea>
+        <button id="send" type="submit" aria-label="Start run">↑</button>
       </form>
       <p id="status" role="status"></p>
     </footer>
@@ -99,6 +110,71 @@
     <button>Save models</button>
   </form>
   <p id="settings-status" role="status"></p>
+</dialog>
+<dialog id="skills-dialog" class="workspace-dialog">
+  <header><h2>Skills &amp; rooms</h2><button type="button" class="secondary" data-close="skills-dialog">Close</button></header>
+  <p>Leave the room blank to use a skill across all runs. Use the same room name on a run to give it room-specific skills.</p>
+  <section>
+    <h3>Sources</h3>
+    <form id="source-form">
+      <div id="source-inputs"></div>
+      <div class="form-actions">
+        <button type="button" id="add-source" class="secondary">Add another input</button>
+        <button type="submit">Install skills</button>
+      </div>
+    </form>
+    <div id="saved-sources"></div>
+  </section>
+  <section>
+    <h3>Written skills</h3>
+    <form id="skill-form">
+      <label>Skill<select id="skill-id"></select></label>
+      <div class="field-grid">
+        <label>Name<input id="skill-name" maxlength="80" required></label>
+        <label>Room<input id="skill-room" maxlength="80" list="known-rooms"></label>
+      </div>
+      <label>Match keywords <small>Comma-separated. Leave blank to apply to every run in the room.</small><input id="skill-triggers" maxlength="240"></label>
+      <label>Instructions<textarea id="skill-instructions" maxlength="4000" rows="4" required></textarea></label>
+      <label class="inline"><input id="skill-enabled" type="checkbox" checked> Enabled</label>
+      <button type="submit">Save skill</button>
+    </form>
+  </section>
+  <p id="skills-status" role="status"></p>
+</dialog>
+<dialog id="agents-dialog" class="workspace-dialog">
+  <header><h2>Sub-agents</h2><button type="button" class="secondary" data-close="agents-dialog">Close</button></header>
+  <section>
+    <h3>Built-in</h3>
+    <form id="agent-builtins">
+      <label class="inline"><input id="skills-supervisor-enabled" type="checkbox"> Skill checker always active</label>
+      <p>Checks repository updates and recommends relevant skills during coding runs.</p>
+      <fieldset>
+        <legend>Skill checker model</legend>
+        <label class="inline"><input type="radio" name="supervisor-model" value="local" checked> Local rules</label>
+        <label class="inline"><input type="radio" name="supervisor-model" value="run"> Same provider and model as BUD</label>
+      </fieldset>
+      <label class="inline"><input id="command-checker-enabled" type="checkbox"> Danger checker always active</label>
+      <p>Reviews unmatched commands before they run. The command list and saved blocks still apply when it’s disabled.</p>
+      <button type="submit">Save built-in settings</button>
+    </form>
+  </section>
+  <section>
+    <h3>Custom advisers</h3>
+    <form id="agent-form">
+      <label>Sub-agent<select id="agent-id"></select></label>
+      <div class="field-grid">
+        <label>Name<input id="agent-name" maxlength="80" required></label>
+        <label>Activation<select id="agent-mode">
+          <option value="on_request">On BUD’s request</option>
+          <option value="always">Always active during runs</option>
+          <option value="disabled">Disabled</option>
+        </select></label>
+      </div>
+      <label>System prompt<textarea id="agent-prompt" rows="5" maxlength="4000" required></textarea></label>
+      <button type="submit">Save sub-agent</button>
+    </form>
+  </section>
+  <p id="agents-status" role="status"></p>
 </dialog>
 </body>
 </html>

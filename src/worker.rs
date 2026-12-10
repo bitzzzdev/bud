@@ -1,4 +1,6 @@
-use crate::{App, artifact::Artifact, config::Codex, db, native, provider, settings};
+use crate::{
+    App, artifact::Artifact, config::Codex, db, native, provider, settings, skill_sources,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{process::Stdio, sync::Arc, time::Duration};
@@ -29,6 +31,7 @@ struct Run {
     model: String,
     prompt: String,
     project: String,
+    room: String,
     artifact: Option<Artifact>,
 }
 
@@ -42,10 +45,21 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
         return Err("Another commander worker already holds the database lock".into());
     }
     app.db.execute(
-        "WITH changed AS (UPDATE runs SET status='interrupted' WHERE status IN ('planning','working') RETURNING id)
-         INSERT INTO events (run_id,kind,body) SELECT id,'interrupted','Worker restarted during execution. Review the activity before submitting again.' FROM changed",
+        "WITH changed AS (
+            UPDATE runs SET status=CASE
+                WHEN status='working' AND task->>'worker'='bud' THEN
+                    CASE WHEN EXISTS(SELECT 1 FROM native_checkpoints WHERE run_id=runs.id AND pending) THEN 'paused' ELSE 'delegated' END
+                WHEN status='planning' THEN 'queued'
+                ELSE 'interrupted' END
+            WHERE status IN ('planning','working') RETURNING id,status
+         ) INSERT INTO events (run_id,kind,body)
+           SELECT id,status,CASE WHEN status='paused' THEN 'Worker restarted during a tool action. Inspect the project, then resume.'
+                WHEN status IN ('delegated','queued') THEN 'Worker restarted. Run queued to continue.'
+                ELSE 'Worker restarted during execution. Review the activity before submitting again.' END FROM changed",
         &[]
     ).await?;
+    let mut monitors = tokio::task::JoinSet::new();
+    monitors.spawn(skill_sources::watch(app.clone()));
     println!("Commander worker started");
     loop {
         let row=app.db.query_opt(
@@ -54,12 +68,12 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
                 FOR UPDATE SKIP LOCKED LIMIT 1
              ), claimed AS (
                 UPDATE runs SET status=CASE WHEN status='queued' THEN 'planning' ELSE 'working' END
-                WHERE id=(SELECT id FROM next) RETURNING id,status,provider,model,prompt,task,project,artifact
+                WHERE id=(SELECT id FROM next) RETURNING id,status,provider,model,prompt,task,project,artifact,room
              ), logged AS (
                 INSERT INTO events (run_id,kind,body) SELECT id,status,
                     CASE WHEN status='planning' THEN 'Commander is planning the run' ELSE 'Worker started' END FROM claimed
              )
-             SELECT id,status,provider,model,prompt,task,project,artifact FROM claimed", &[]
+             SELECT id,status,provider,model,prompt,task,project,artifact,room FROM claimed", &[]
         ).await?;
         let Some(row) = row else {
             sleep(Duration::from_millis(700)).await;
@@ -71,6 +85,7 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
             model: row.get(3),
             prompt: row.get(4),
             project: row.get(6),
+            room: row.get(8),
             artifact: row
                 .get::<_, Option<Value>>(7)
                 .and_then(|value| serde_json::from_value(value).ok()),
@@ -227,18 +242,14 @@ async fn delegate(app: &App, run: &Run, task: Option<Value>) -> Result<(), Strin
             &run.provider,
             &run.model,
             &task.instruction,
+            &run.room,
         )
         .await?;
-        return change(
-            app,
-            &run.id,
-            "working",
-            "completed",
-            "answer",
-            &answer,
-            None,
-        )
-        .await;
+        let (status, kind, answer) = match answer {
+            native::Outcome::Complete(answer) => ("completed", "answer", answer),
+            native::Outcome::Paused(answer) => ("paused", "paused", answer),
+        };
+        return change(app, &run.id, "working", status, kind, &answer, None).await;
     }
     let result = match task.worker {
         Adapter::Bud => unreachable!(),

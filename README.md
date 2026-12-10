@@ -95,7 +95,7 @@ are outside the system path. Set `BUD_DATABASE_URL` on the first install
 to use an existing PostgreSQL database instead. Existing Docker-backed
 installations retain their database until you explicitly migrate it.
 The installer uses a compatible release when available. If the latest
-release predates the native worker, an unpinned install builds the current checkout.
+release predates this installer, an unpinned install builds the current checkout.
 
 For local coding, run BUD on your Linux laptop and visit
 `http://127.0.0.1:3210`. On a VPS, use the same interface over the client
@@ -152,3 +152,38 @@ If a process exits, check `web.log` or `worker.log` under your BUD installation
 directory (by default `~/.local/share/bud`). PostgreSQL startup messages are in
 `postgres.log`. The installer uses that directory's `desk.toml` and
 `runtime.env`. Keep `runtime.env` private and preserve it when retrying.
+
+### Skills, rooms, and sub-agents
+
+Use **Skills & rooms** to add several public GitHub repositories, upload
+Markdown, text, ZIP or tar archives, and write skills. Source archives are
+read as data. BUD imports eligible text files without extracting files onto
+the VPS or running repository code. Uploads are limited to 1 MiB and each
+source to 50 instruction files of up to 4,000 bytes. Repository imports read
+`SKILL.md` files from the default branch and check for new commits about
+every 15 minutes while the skill checker is enabled. Failed updates keep
+the last working revision.
+
+Use a room name on a skill or source, then enter the same name on a run to
+scope those instructions to that room. Blank rooms are available to every run.
+The VPS database stores skills, source settings, sub-agents, and run progress.
+Signing in from another device shows the same data. Keep backing up PostgreSQL
+and the project files to protect against VPS loss.
+
+The **Sub-agents** panel lets you configure the built-in skill and danger
+checkers without editing their system instructions. Custom advisers have a
+name, prompt, and activation mode. Always-active advisers contribute
+periodically during coding runs, on-request advisers respond when BUD calls
+them, and disabled advisers are skipped. Advisers reuse the run model and
+provide text guidance within BUD's existing permissions.
+
+Native coding runs continue across checkpoints until BUD finishes with
+verification, needs help, or is cancelled. BUD pauses on repeated lack of
+progress or model failures. After a restart, safe checkpoints resume and an
+in-flight tool action pauses for owner review. Use **Resume** to continue
+a paused run. Edits require a successful registered development check
+after the last change before BUD can declare completion.
+
+The dashboard layout is adapted from the
+[Apache-2.0 Eve Chat template](https://github.com/vercel/eve/tree/main/apps/templates/eve-chat-template).
+BUD serves the adapted UI from its Rust process.

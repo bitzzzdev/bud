@@ -1,10 +1,14 @@
+mod agents;
 mod artifact;
+mod checkpoint;
 mod command_review;
 mod config;
 mod db;
 mod native;
 mod provider;
 mod settings;
+mod skill_sources;
+mod skills;
 mod web;
 mod worker;
 

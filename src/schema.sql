@@ -74,3 +74,41 @@ CREATE TABLE IF NOT EXISTS command_block_verdicts (
     reason text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS skills (
+    id text PRIMARY KEY,
+    name text NOT NULL,
+    triggers text NOT NULL DEFAULT '',
+    instructions text NOT NULL,
+    enabled boolean NOT NULL DEFAULT true
+);
+CREATE TABLE IF NOT EXISTS skill_supervisor_settings (
+    singleton boolean PRIMARY KEY CHECK (singleton),
+    use_run_model boolean NOT NULL DEFAULT false
+);
+INSERT INTO skill_supervisor_settings (singleton) VALUES (true) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS native_checkpoints (
+    run_id text PRIMARY KEY REFERENCES runs(id),
+    state jsonb NOT NULL,
+    pending boolean NOT NULL DEFAULT false
+);
+ALTER TABLE skills ADD COLUMN IF NOT EXISTS room text NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS room text NOT NULL DEFAULT '';
+ALTER TABLE skill_supervisor_settings ADD COLUMN IF NOT EXISTS enabled boolean NOT NULL DEFAULT true;
+CREATE TABLE IF NOT EXISTS custom_agents (
+    id text PRIMARY KEY,
+    name text NOT NULL,
+    prompt text NOT NULL,
+    mode text NOT NULL CHECK (mode IN ('always','on_request','disabled'))
+);
+CREATE TABLE IF NOT EXISTS skill_sources (
+    id text PRIMARY KEY,
+    name text NOT NULL,
+    room text NOT NULL DEFAULT '',
+    url text NOT NULL DEFAULT '',
+    revision text NOT NULL DEFAULT '',
+    status text NOT NULL DEFAULT 'Waiting to import',
+    checked_at timestamptz,
+    enabled boolean NOT NULL DEFAULT true,
+    entries jsonb NOT NULL DEFAULT '[]'::jsonb
+);

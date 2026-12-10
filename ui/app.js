@@ -43,6 +43,7 @@ async function signedIn() {
   el("desk").hidden = false;
   el("provider").replaceChildren(...setup.providers.map(p => new Option(p.name, p.id)));
   if (settings.provider) el("provider").value = settings.provider;
+  el("model-settings").open = !settings.model;
   el("project-field").hidden = !settings.projects;
   el("free").checked = el("provider").value === "kilo" && !settings.model;
   newRun(false);
@@ -175,7 +176,7 @@ async function listRuns() {
 
 function setStatus(run) {
   shownStatus = run.status;
-  el("context").textContent = [run.model, run.project, run.status.replaceAll("_", " ")].filter(Boolean).join(" · ");
+  el("context").textContent = [run.model, run.room, run.project, run.status.replaceAll("_", " ")].filter(Boolean).join(" · ");
   const pending = run.status === "waiting_approval" && ["codex", "bud"].includes(run.approval?.worker);
   el("approval").hidden = !pending;
   const native = run.approval?.worker === "bud";
@@ -187,6 +188,7 @@ function setStatus(run) {
     run.project ? (native ? "Writable project: " : "VPS project (read-only): ") + run.project : "",
     run.artifact ? "Artifact: " + run.artifact.url + "\nSHA-256: " + run.artifact.sha256 : ""
   ].filter(Boolean).join("\n\n") : "";
+  el("resume").hidden = run.status !== "paused";
   el("cancel").hidden = terminal.has(run.status) || run.status === "waiting_approval";
 }
 async function refreshState(id, generation) {
@@ -214,11 +216,11 @@ async function viewRun(id) {
   notice("");
   const events = new EventSource("/api/runs/" + id + "/events");
   stream = events;
-  const stateEvents = new Set(["queued", "planning", "working", "delegation", "approved", "answer", "completed", "failed", "interrupted", "cancelled"]);
+  const stateEvents = new Set(["queued", "planning", "working", "delegation", "approved", "paused", "resumed", "delegated", "answer", "completed", "failed", "interrupted", "cancelled"]);
   events.onmessage = (message) => {
     if (generation !== selection) return;
     const event = JSON.parse(message.data);
-    const label = {commander:"BUD · Plan", progress:"Progress", blocked:"Action blocked", answer:"BUD · Result"}[event.kind];
+    const label = {commander:"BUD · Plan", supervisor:"Supervisor", progress:"Progress", blocked:"Action blocked", answer:"BUD · Result"}[event.kind];
     entry(label || event.kind.replaceAll("_", " "), event.body, event.kind);
     if (event.kind === "blocked" && setup.native) loadReview().catch(() => {});
     if (stateEvents.has(event.kind)) {
@@ -235,6 +237,7 @@ async function viewRun(id) {
 }
 
 function newRun(clearUrl = true) {
+  if (setup?.native) api("skills").then(data => { skillData = data; displayRooms(); }).catch(() => {});
   selection++;
   active = null;
   stream?.close();
@@ -246,6 +249,7 @@ function newRun(clearUrl = true) {
   el("title").textContent = "New run";
   el("context").textContent = [setup.native ? "BUD coding tools available" : "", setup.codex ? "Codex available" : "", setup.openai ? "OpenAI worker available" : ""].filter(Boolean).join(" · ") || "Commander chat";
   el("approval").hidden = true;
+  el("resume").hidden = true;
   el("cancel").hidden = true;
   el("composer").hidden = false;
   el("thread").replaceChildren();
@@ -263,7 +267,7 @@ el("composer").addEventListener("submit", async (event) => {
   el("send").disabled = true;
   try {
     const {id} = await api("runs", {
-      provider: el("provider").value, model: el("model").value, project: el("project").value, artifact: el("artifact-url").value || el("artifact-sha").value ? {url:el("artifact-url").value, sha256:el("artifact-sha").value} : null, prompt: el("prompt").value
+      provider: el("provider").value, model: el("model").value, project: el("project").value, room: el("run-room").value, artifact: el("artifact-url").value || el("artifact-sha").value ? {url:el("artifact-url").value, sha256:el("artifact-sha").value} : null, prompt: el("prompt").value
     });
     el("prompt").value = "";
     await viewRun(id);
@@ -273,7 +277,7 @@ el("composer").addEventListener("submit", async (event) => {
     el("send").disabled = !el("model").value;
   }
 });
-for (const decision of ["approve", "decline", "cancel"]) {
+for (const decision of ["approve", "decline", "cancel", "resume"]) {
   el(decision).addEventListener("click", async () => {
     if (!active) return;
     const id = active;

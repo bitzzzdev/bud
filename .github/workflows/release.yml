@@ -30,8 +30,11 @@ jobs:
           install -m 755 target/release/bud staging/bud
           cp desk.example.toml staging/
           cp deploy/compose.yaml staging/compose.yaml
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test -n "$version"
+          printf '%s\n' "$version" > staging/bud-version
           name="bud-linux-$ARCH.tar.gz"
-          tar -C staging -czf "dist/$name" bud desk.example.toml compose.yaml
+          tar -C staging -czf "dist/$name" bud desk.example.toml compose.yaml bud-version
           (cd dist && sha256sum "$name" > "$name.sha256")
       - uses: actions/upload-artifact@v4
         with:

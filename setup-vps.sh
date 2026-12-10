@@ -3,6 +3,7 @@ set -euo pipefail
 umask 077
 repo=bitzzzdev/bud
 version=${BUD_VERSION:-latest}
+minimum_latest=0.4.0
 root=${BUD_HOME:-"$HOME/.local/share/bud"}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
@@ -54,9 +55,18 @@ install_release() {
     for member in bud desk.example.toml compose.yaml; do
         tar -xOzf "$scratch/$archive" "$member" > "$scratch/release/$member" || die "Missing release member: $member"
     done
-    if [[ $version == latest ]] && ! grep -q '^# \[native\]' "$scratch/release/desk.example.toml"; then
-        printf 'Latest release predates the built-in coding worker.\n'
-        return 4
+    if [[ $version == latest ]]; then
+        local release_version lowest
+        release_version=$(tar -xOzf "$scratch/$archive" bud-version 2>/dev/null) || release_version=
+        if [[ ! $release_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            printf 'Latest release predates this installer.\n'
+            return 4
+        fi
+        lowest=$(printf '%s\n' "$minimum_latest" "$release_version" | sort -V | head -n 1)
+        if [[ $lowest != "$minimum_latest" ]]; then
+            printf 'Latest release predates this installer.\n'
+            return 4
+        fi
     fi
     chmod 700 "$scratch/release/bud"
     payload="$scratch/release"

@@ -1,0 +1,21 @@
+[Unit]
+Description=VPS Agent Desk API
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=vps-agent-web
+Group=vps-agent-web
+Environment=DESK_CONFIG=/etc/vps-agent-desk/desk.toml
+EnvironmentFile=/etc/vps-agent-desk/web.env
+ExecStart=/usr/local/bin/vps-agent-desk web
+Restart=always
+RestartSec=4
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

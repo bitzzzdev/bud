@@ -1,0 +1,462 @@
+use crate::{App, db, provider};
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
+use axum::{
+    Json, Router,
+    extract::{Path, Query, Request, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    middleware::{self, Next},
+    response::{
+        Html, IntoResponse, Response, Sse,
+        sse::{Event, KeepAlive},
+    },
+    routing::{get, post},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    convert::Infallible,
+    io::{self, Read},
+    sync::Arc,
+    time::Duration,
+};
+use uuid::Uuid;
+
+type Failure = (StatusCode, Json<Value>);
+type Api = Result<Json<Value>, Failure>;
+
+fn error(status: StatusCode, message: &str) -> Failure {
+    (status, Json(json!({"error":message})))
+}
+fn unavailable(_: tokio_postgres::Error) -> Failure {
+    error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Database temporarily unavailable",
+    )
+}
+fn invalid(message: &str) -> Failure {
+    error(StatusCode::BAD_REQUEST, message)
+}
+fn hash(token: &str) -> String {
+    format!("{:x}", Sha256::digest(token))
+}
+
+pub fn hash_password() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = String::new();
+    io::stdin().take(1026).read_to_string(&mut input)?;
+    let value = input.trim_end_matches(['\r', '\n']);
+    if value.len() < 12 || value.len() > 1024 {
+        return Err("Password must be 12–1024 bytes".into());
+    }
+    let salt =
+        SaltString::encode_b64(Uuid::new_v4().as_bytes()).map_err(|_| "Could not generate salt")?;
+    let encoded = Argon2::default()
+        .hash_password(value.as_bytes(), &salt)
+        .map_err(|_| "Could not hash password")?;
+    println!("{encoded}");
+    Ok(())
+}
+
+#[derive(Clone)]
+struct Web {
+    app: Arc<App>,
+    password_hash: Arc<str>,
+    login_lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
+    let password = std::env::var("DESK_PASSWORD_HASH")?;
+    let parsed = PasswordHash::new(&password).map_err(|_| "Invalid DESK_PASSWORD_HASH")?;
+    if parsed.algorithm.as_str() != "argon2id" {
+        return Err("Use hash-password to generate an Argon2id hash".into());
+    }
+    app.db.batch_execute(include_str!("schema.sql")).await?;
+    let state = Web {
+        app,
+        password_hash: password.into(),
+        login_lock: Default::default(),
+    };
+    let router = Router::new()
+        .route(
+            "/",
+            get(|| async { Html(include_str!("../ui/index.html")) }),
+        )
+        .route(
+            "/app.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../ui/app.js"),
+                )
+            }),
+        )
+        .route(
+            "/app.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css")],
+                    include_str!("../ui/app.css"),
+                )
+            }),
+        )
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .route("/api/setup", get(setup))
+        .route("/api/models/{provider}", get(models))
+        .route("/api/runs", get(runs).post(create))
+        .route("/api/runs/{id}", get(detail))
+        .route("/api/runs/{id}/events", get(events))
+        .route("/api/runs/{id}/decision", post(decide))
+        .with_state(state.clone())
+        .layer(middleware::from_fn_with_state(state.clone(), boundary));
+    let listener = tokio::net::TcpListener::bind(&state.app.config.bind).await?;
+    println!("Web API listening on {}", listener.local_addr()?);
+    axum::serve(listener, router).await?;
+    Ok(())
+}
+
+fn cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::COOKIE)?
+        .to_str()
+        .ok()?
+        .split(';')
+        .find_map(|part| {
+            part.trim()
+                .strip_prefix("desk_session=")
+                .filter(|token| token.len() == 72)
+        })
+}
+
+async fn session(db: &tokio_postgres::Client, token: &str) -> Result<bool, Failure> {
+    Ok(db
+        .query_opt(
+            "SELECT 1 FROM sessions WHERE token_hash=$1 AND expires>now()",
+            &[&hash(token)],
+        )
+        .await
+        .map_err(unavailable)?
+        .is_some())
+}
+
+async fn boundary(State(web): State<Web>, request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    let origin = &web.app.config.origin;
+    let expected_host = origin.split_once("://").map(|(_, host)| host);
+    if headers.get(header::HOST).and_then(|v| v.to_str().ok()) != expected_host
+        || (request.method() == "POST"
+            && headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) != Some(origin))
+    {
+        return error(StatusCode::FORBIDDEN, "Request origin rejected").into_response();
+    }
+    let path = request.uri().path();
+    if path.starts_with("/api/") && path != "/api/login" {
+        let valid = match cookie(headers) {
+            Some(token) => session(&web.app.db, token).await,
+            None => Ok(false),
+        };
+        match valid {
+            Ok(true) => {}
+            Ok(false) => {
+                return error(StatusCode::UNAUTHORIZED, "Sign in to continue").into_response();
+            }
+            Err(failure) => return failure.into_response(),
+        }
+    }
+    let mut response = next.run(request).await;
+    response.headers_mut().extend([
+        (header::CACHE_CONTROL,HeaderValue::from_static("no-store")),
+        (header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")),
+        (header::X_CONTENT_TYPE_OPTIONS,HeaderValue::from_static("nosniff")),
+        (header::REFERRER_POLICY,HeaderValue::from_static("no-referrer")),
+    ]);
+    response
+}
+
+#[derive(Deserialize)]
+struct Login {
+    email: String,
+    password: String,
+}
+
+async fn login(State(web): State<Web>, Json(input): Json<Login>) -> Result<Response, Failure> {
+    if input.password.len() > 1024 || input.email.len() > 320 {
+        return Err(invalid("Invalid sign-in details"));
+    }
+    let guard = web.login_lock.lock().await;
+    let db = &web.app.db;
+    db.execute(
+        "DELETE FROM login_attempts WHERE attempted_at<now()-interval '10 minutes'",
+        &[],
+    )
+    .await
+    .map_err(unavailable)?;
+    let attempts: i64 = db
+        .query_one("SELECT count(*) FROM login_attempts", &[])
+        .await
+        .map_err(unavailable)?
+        .get(0);
+    if attempts >= 10 {
+        return Err(error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many sign-in attempts. Try again in ten minutes.",
+        ));
+    }
+    db.execute("INSERT INTO login_attempts DEFAULT VALUES", &[])
+        .await
+        .map_err(unavailable)?;
+    let password_hash = web.password_hash.clone();
+    let email_matches = input
+        .email
+        .trim()
+        .eq_ignore_ascii_case(web.app.config.owner_email.trim());
+    let verified = tokio::task::spawn_blocking(move || {
+        PasswordHash::new(&password_hash).is_ok_and(|hash| {
+            Argon2::default()
+                .verify_password(input.password.as_bytes(), &hash)
+                .is_ok()
+        })
+    })
+    .await
+    .map_err(|_| {
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Sign-in temporarily unavailable",
+        )
+    })?;
+    if !verified || !email_matches {
+        return Err(error(
+            StatusCode::UNAUTHORIZED,
+            "Incorrect email or password",
+        ));
+    }
+    db.execute("DELETE FROM login_attempts", &[])
+        .await
+        .map_err(unavailable)?;
+    drop(guard);
+    let token = format!("{}{}", Uuid::new_v4(), Uuid::new_v4());
+    db.execute("DELETE FROM sessions WHERE expires<=now()", &[])
+        .await
+        .map_err(unavailable)?;
+    db.execute(
+        "INSERT INTO sessions VALUES ($1,now()+interval '12 hours')",
+        &[&hash(&token)],
+    )
+    .await
+    .map_err(unavailable)?;
+    Ok((
+        [(header::SET_COOKIE, session_cookie(&web, &token, 43_200))],
+        Json(json!({"signed_in":true})),
+    )
+        .into_response())
+}
+
+fn session_cookie(web: &Web, value: &str, age: u32) -> String {
+    let secure = if web.app.config.local() {
+        ""
+    } else {
+        "; Secure"
+    };
+    format!("desk_session={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}{secure}")
+}
+
+async fn logout(State(web): State<Web>, headers: HeaderMap) -> Result<Response, Failure> {
+    if let Some(token) = cookie(&headers) {
+        web.app
+            .db
+            .execute("DELETE FROM sessions WHERE token_hash=$1", &[&hash(token)])
+            .await
+            .map_err(unavailable)?;
+    }
+    Ok((
+        [(header::SET_COOKIE, session_cookie(&web, "", 0))],
+        Json(json!({"signed_in":false})),
+    )
+        .into_response())
+}
+
+async fn setup(State(web): State<Web>) -> Json<Value> {
+    let config = &web.app.config;
+    Json(json!({
+        "providers":config.providers.iter().map(|p|json!({"id":p.id,"name":p.name})).collect::<Vec<_>>(),
+        "codex":config.codex.is_some(),"openai":config.openai_worker.is_some()
+    }))
+}
+
+async fn models(State(web): State<Web>, Path(id): Path<String>) -> Api {
+    let p = web
+        .app
+        .config
+        .provider(&id)
+        .ok_or(invalid("Unknown provider"))?;
+    provider::models(&web.app.http, p)
+        .await
+        .map(Json)
+        .map_err(|e| error(StatusCode::BAD_GATEWAY, &e))
+}
+
+async fn runs(State(web): State<Web>) -> Api {
+    let query = format!(
+        "SELECT {} FROM runs ORDER BY created_at DESC LIMIT 100",
+        db::RUN_FIELDS
+    );
+    let rows = web.app.db.query(&query, &[]).await.map_err(unavailable)?;
+    Ok(Json(
+        json!({"runs":rows.into_iter().map(db::run).collect::<Vec<_>>()}),
+    ))
+}
+
+#[derive(Deserialize)]
+struct Create {
+    provider: String,
+    model: String,
+    prompt: String,
+}
+
+async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
+    let prompt = input.prompt.trim();
+    let model = input.model.trim();
+    if prompt.is_empty()
+        || prompt.len() > 24_000
+        || model.is_empty()
+        || model.len() > 512
+        || web.app.config.provider(&input.provider).is_none()
+    {
+        return Err(invalid(
+            "Choose a provider and model and enter a prompt within the size limit",
+        ));
+    }
+    let id = Uuid::new_v4().to_string();
+    web.app.db.execute(
+        "WITH added AS (INSERT INTO runs (id,status,provider,model,prompt) VALUES ($1,'queued',$2,$3,$4) RETURNING id)
+         INSERT INTO events (run_id,kind,body) SELECT id,'queued','Run queued on the VPS' FROM added",
+        &[&id,&input.provider,&model,&prompt]
+    ).await.map_err(unavailable)?;
+    Ok(Json(json!({"id":id})))
+}
+
+async fn detail(State(web): State<Web>, Path(id): Path<String>) -> Api {
+    let query = format!("SELECT {}, task FROM runs WHERE id=$1", db::RUN_FIELDS);
+    let row = web
+        .app
+        .db
+        .query_opt(&query, &[&id])
+        .await
+        .map_err(unavailable)?
+        .ok_or(error(StatusCode::NOT_FOUND, "Run not found"))?;
+    let task: Option<Value> = row.get(6);
+    let mut details = db::run(row);
+    if details["status"] == "waiting_approval" {
+        details["approval"] = task.unwrap_or(Value::Null);
+    }
+    Ok(Json(details))
+}
+
+#[derive(Deserialize)]
+struct Cursor {
+    after: Option<i64>,
+}
+
+async fn events(
+    State(web): State<Web>,
+    Path(id): Path<String>,
+    Query(query): Query<Cursor>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let exists = web
+        .app
+        .db
+        .query_opt("SELECT 1 FROM runs WHERE id=$1", &[&id])
+        .await;
+    match exists {
+        Ok(Some(_)) => {}
+        Ok(None) => return error(StatusCode::NOT_FOUND, "Run not found").into_response(),
+        Err(e) => return unavailable(e).into_response(),
+    }
+    let token = cookie(&headers).unwrap_or_default().to_owned();
+    let mut cursor = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .or(query.after)
+        .unwrap_or(0)
+        .max(0);
+    let output = async_stream::stream! {
+        for tick in 0..600 {
+            if tick%10==0 && !matches!(session(&web.app.db,&token).await,Ok(true)) { break; }
+            match db::events(&web.app.db,&id,cursor).await {
+                Ok(batch) => {
+                    let empty=batch.is_empty();
+                    for (sequence, value) in batch {
+                        cursor=sequence;
+                        yield Ok::<_,Infallible>(Event::default().id(sequence.to_string()).data(value.to_string()));
+                    }
+                    if empty { tokio::time::sleep(Duration::from_secs(1)).await; }
+                }
+                Err(_) => break,
+            }
+        }
+    };
+    Sse::new(output)
+        .keep_alive(KeepAlive::default())
+        .into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Decision {
+    Approve,
+    Decline,
+    Cancel,
+}
+#[derive(Deserialize)]
+struct DecisionRequest {
+    decision: Decision,
+}
+
+async fn decide(
+    State(web): State<Web>,
+    Path(id): Path<String>,
+    Json(input): Json<DecisionRequest>,
+) -> Api {
+    let db = &web.app.db;
+    let changed = match input.decision {
+        Decision::Approve => db::transition(
+            db,
+            &id,
+            "waiting_approval",
+            "delegated",
+            "approved",
+            "Codex delegation approved",
+            None,
+        )
+        .await
+        .map_err(unavailable)?,
+        Decision::Decline => db::transition(
+            db,
+            &id,
+            "waiting_approval",
+            "cancelled",
+            "cancelled",
+            "Codex delegation declined",
+            None,
+        )
+        .await
+        .map_err(unavailable)?,
+        Decision::Cancel => {
+            let count=db.execute(
+                "WITH changed AS (UPDATE runs SET status='cancelled' WHERE id=$1 AND status IN ('queued','planning','delegated','working','waiting_approval') RETURNING id)
+                 INSERT INTO events (run_id,kind,body) SELECT id,'cancelled','Cancellation requested. Completed actions remain recorded.' FROM changed",
+                &[&id]
+            ).await.map_err(unavailable)?;
+            count == 1
+        }
+    };
+    if !changed {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "Run is no longer in a state that accepts this decision",
+        ));
+    }
+    Ok(Json(json!({"updated":true})))
+}

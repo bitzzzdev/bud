@@ -40,3 +40,24 @@ textarea{resize:vertical;max-height:32vh}
 #status{min-height:1.2em}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media(max-width:700px){body{display:block}.rail{border-right:0;border-bottom:1px solid var(--line)}.brand{margin-bottom:16px}.rail section{padding:12px 0}main{height:85dvh}.top{padding-block:15px}.top button{font-size:12px}}
+[hidden]{display:none!important}
+body{display:block}
+#desk{display:grid;grid-template-columns:minmax(265px,315px) minmax(0,1fr);min-height:100dvh}
+#login-view{min-height:100dvh;display:grid;place-items:center;padding:22px}
+.login-card{display:grid;align-items:stretch;width:min(100%,430px);gap:12px;padding:29px;background:#171d25;border:1px solid var(--line);border-radius:14px}
+.login-card .brand{margin-bottom:8px}
+.login-card label{margin-bottom:0}
+#login-status{font-size:13px;color:#f1d9a7;min-height:1em}
+#catalog{margin:10px 0 14px}
+#new{margin-bottom:18px;width:100%}
+.section-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px}
+.section-header h2{margin:0}
+.section-header button{padding:4px 8px;font-size:12px}
+#runs{display:grid;gap:6px;max-height:36vh;overflow:auto}
+.run-item{text-align:left;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.run-item[aria-current=true]{border-color:#76ae9e;color:var(--accent)}
+.entry.command,.entry.command_output{background:#11171d}
+.entry.command pre,.entry.command_output pre{font:13px/1.6 ui-monospace,monospace}
+.entry.failed,.entry.interrupted{border-color:#74473e}
+@media(max-width:700px){#desk{display:block}main{height:85dvh}#runs{max-height:23vh}.login-card{padding:22px}}
+#approval pre{max-height:22vh;overflow:auto}

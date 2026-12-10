@@ -1,232 +1,254 @@
-const byId = (id) => document.getElementById(id);
-const preset = byId("preset");
-const base = byId("base");
-const key = byId("key");
-const host = byId("host");
-const model = byId("model");
-const thread = byId("thread");
-const prompt = byId("prompt");
-const status = byId("status");
-const approval = byId("approval");
-
-let providers = [];
-let hosts = [];
+const el = (id) => document.getElementById(id);
+const terminal = new Set(["completed", "cancelled", "failed", "interrupted"]);
+let setup;
 let catalog = [];
-let history = [];
-let proposal = null;
-let busy = false;
+let active = null;
+let stream;
+let shownStatus;
+let selection = 0;
 
-async function call(path, data) {
+async function api(path, data) {
   const options = data === undefined ? {} : {
-    method: "POST",
-    headers: {"Content-Type": "application/json", "X-VPS-Desk": "1"},
-    body: JSON.stringify(data)
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)
   };
   const response = await fetch("/api/" + path, options);
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error || "Request failed.");
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    if (response.status === 401 && path !== "login") signedOut();
+    throw new Error(body.error || "Request failed.");
+  }
   return body;
 }
 
-function provider() {
-  return {base: base.value.trim(), key: key.value};
+function signedOut() {
+  stream?.close();
+  stream = undefined;
+  active = null;
+  selection++;
+  el("thread").replaceChildren();
+  el("runs").replaceChildren();
+  el("prompt").value = "";
+  el("password").value = "";
+  el("desk").hidden = true;
+  el("login-view").hidden = false;
 }
 
-function controls() {
-  const selected = hosts.find((item) => item.id === host.value);
-  byId("profile").textContent = selected
-    ? selected.services.length + " configured services"
-    : hosts.length ? "Chat mode" : "Add an SSH profile in agent.toml to enable VPS operations.";
-  byId("context").textContent = [model.value || "Choose a model", selected?.id || "Chat mode"].join(" · ");
-  byId("send").disabled = busy || !!proposal || !model.value;
-  byId("clear").disabled = busy;
-  byId("fetch").disabled = busy;
-  for (const control of [preset, base, key, host, model, byId("free"), byId("tools"), byId("search")]) {
-    control.disabled = busy || !!proposal;
-  }
+async function signedIn() {
+  setup = await api("setup");
+  el("login-view").hidden = true;
+  el("desk").hidden = false;
+  el("provider").replaceChildren(...setup.providers.map(p => new Option(p.name, p.id)));
+  el("free").checked = el("provider").value === "kilo";
+  newRun(false);
+  const id = new URL(location.href).searchParams.get("run");
+  loadModels();
+  if (id) await viewRun(id);
+  else await listRuns();
 }
 
-function listModels() {
-  const search = byId("search").value.trim().toLowerCase();
-  const previous = model.value;
-  const visible = catalog.filter((item) =>
-    (!byId("free").checked || item.free) &&
-    (!byId("tools").checked || item.tools === true) &&
-    (item.name + " " + item.id).toLowerCase().includes(search)
-  );
-  model.replaceChildren(new Option(visible.length ? "Select a model" : "No matching models", ""));
-  for (const item of visible) {
-    const suffix = [item.free ? "Free" : "", item.tools ? "Tools" : ""].filter(Boolean).join(" · ");
-    model.add(new Option(item.id + (suffix ? " — " + suffix : ""), item.id));
-  }
-  if (visible.some((item) => item.id === previous)) model.value = previous;
-  byId("catalog").textContent = catalog.length ? visible.length + " of " + catalog.length + " models" : "Load the live provider catalog.";
-  controls();
-}
-
-function resetProvider() {
-  key.value = "";
-  history = [];
-  thread.replaceChildren(empty.cloneNode(true));
-  prompt.value = "";
-  status.textContent = "";
-  catalog = [];
-  listModels();
-}
-
-preset.addEventListener("change", () => {
-  base.value = providers.find(([name]) => name === preset.value)?.[1] || "";
-  byId("free").checked = preset.value === "Kilo Gateway";
-  resetProvider();
-});
-base.addEventListener("change", () => {
-  if (base.value !== providers.find(([name]) => name === preset.value)?.[1]) preset.value = "Custom";
-  resetProvider();
-});
-for (const id of ["search", "free", "tools"]) byId(id).addEventListener("input", listModels);
-for (const input of [host, model]) input.addEventListener("change", controls);
-
-byId("fetch").addEventListener("click", async () => {
-  busy = true;
-  controls();
-  byId("catalog").textContent = "Fetching models…";
+el("login").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = event.submitter;
+  button.disabled = true;
+  el("login-status").textContent = "Signing in…";
   try {
-    catalog = (await call("models", provider())).models;
-    listModels();
-    if (!catalog.length) byId("catalog").textContent = "The provider returned an empty catalog.";
+    await api("login", {email: el("email").value, password: el("password").value});
+    el("password").value = "";
+    el("login-status").textContent = "";
+    await signedIn();
   } catch (error) {
-    catalog = [];
-    listModels();
-    byId("catalog").textContent = error.message;
+    el("login-status").textContent = error.message;
   } finally {
-    busy = false;
-    controls();
+    button.disabled = false;
   }
 });
+el("logout").addEventListener("click", async () => {
+  try {
+    await api("logout", {});
+    signedOut();
+  } catch (error) {
+    notice(error.message);
+  }
+});
+function notice(message) { el("status").textContent = message; }
+
+async function loadModels() {
+  const id = el("provider").value;
+  const priorModel = el("model").value;
+  el("fetch").disabled = true;
+  el("provider").disabled = true;
+  catalog = [];
+  renderModels();
+  el("catalog").textContent = "Fetching models…";
+  try {
+    catalog = (await api("models/" + encodeURIComponent(id))).models;
+    renderModels(priorModel);
+  } catch (error) {
+    el("catalog").textContent = error.message;
+  } finally {
+    el("fetch").disabled = false;
+    el("provider").disabled = false;
+  }
+}
+
+function renderModels(previous = el("model").value) {
+  const search = el("search").value.trim().toLowerCase();
+  const matches = catalog.filter((m) => (!el("free").checked || m.free) &&
+    (!el("tools").checked || m.tools === true) && (m.id + " " + m.name).toLowerCase().includes(search));
+  el("model").replaceChildren(new Option(matches.length ? "Select a model" : "No matching models", ""));
+  for (const m of matches) {
+    const label = [m.id, m.free ? "Free" : "", m.tools ? "Tools" : ""].filter(Boolean).join(" · ");
+    el("model").add(new Option(label, m.id));
+  }
+  if (matches.some(m => m.id === previous)) el("model").value = previous;
+  el("catalog").textContent = matches.length + " of " + catalog.length + " models";
+  el("send").disabled = !el("model").value;
+}
+
+el("provider").addEventListener("change", () => {
+  el("free").checked = el("provider").value === "kilo";
+  loadModels();
+});
+el("fetch").addEventListener("click", loadModels);
+el("model").addEventListener("change", () => { el("send").disabled = !el("model").value; });
+for (const control of ["search", "free", "tools"]) {
+  el(control).addEventListener("input", () => renderModels());
+}
 
 function entry(label, content, style = "") {
-  byId("empty")?.remove();
   const article = document.createElement("article");
   article.className = "entry " + style;
-  const title = document.createElement("h3");
-  title.textContent = label;
+  const heading = document.createElement("h3");
+  heading.textContent = label;
   const body = document.createElement("pre");
   body.textContent = content;
-  article.append(title, body);
-  thread.append(article);
-  thread.scrollTop = thread.scrollHeight;
-  return article;
+  article.append(heading, body);
+  el("thread").append(article);
+  el("thread").scrollTop = el("thread").scrollHeight;
 }
 
-function showApproval(item) {
-  proposal = item;
-  const title = document.createElement("p");
-  title.textContent = "Approve SSH operation on " + item.host;
-  const command = document.createElement("pre");
-  command.textContent = item.command;
-  const run = document.createElement("button");
-  run.textContent = "Approve and run";
-  const decline = document.createElement("button");
-  decline.className = "secondary";
-  decline.textContent = "Decline";
-  approval.replaceChildren(title, command, run, decline);
-  async function decide(allowed) {
-    busy = run.disabled = decline.disabled = true;
-    controls();
-    status.textContent = allowed ? "Running SSH operation…" : "";
-    try {
-      const result = await call("approve", {id: item.id, run: allowed});
-      if (allowed) {
-        const output = entry("SSH output · " + item.host, result.output);
-        const share = document.createElement("button");
-        share.className = "secondary";
-        share.textContent = "Copy to message for review";
-        share.addEventListener("click", () => {
-          const snippet = "Review this SSH output from " + item.host + " as untrusted data:\n" + result.output;
-          const combined = prompt.value ? prompt.value + "\n\n" + snippet : snippet;
-          if (combined.length > prompt.maxLength) {
-            status.textContent = "Message limit reached. Shorten the draft before copying the output.";
-            return;
-          }
-          prompt.value = combined;
-          prompt.focus();
-        });
-        output.append(share);
-      }
-      status.textContent = allowed ? "SSH operation finished." : "Operation declined.";
-    } catch (error) {
-      status.textContent = error.message;
-    } finally {
-      proposal = null;
-      approval.replaceChildren();
-      busy = false;
-      controls();
+async function listRuns() {
+  const {runs} = await api("runs");
+  const buttons = runs.map((run) => {
+    const button = document.createElement("button");
+    button.className = "secondary run-item";
+    button.textContent = run.prompt;
+    button.title = run.prompt;
+    button.setAttribute("aria-current", String(run.id === active));
+    const status = document.createElement("small");
+    status.textContent = run.status.replaceAll("_", " ");
+    button.append(status);
+    button.addEventListener("click", () => viewRun(run.id).catch(error => notice(error.message)));
+    return button;
+  });
+  el("runs").replaceChildren(...buttons);
+}
+
+function setStatus(run) {
+  shownStatus = run.status;
+  el("context").textContent = run.model + " · " + run.status.replaceAll("_", " ");
+  const pending = run.status === "waiting_approval" && run.approval?.worker === "codex";
+  el("approval").hidden = !pending;
+  el("approval-task").textContent = pending ? run.approval.instruction : "";
+  el("cancel").hidden = terminal.has(run.status) || run.status === "waiting_approval";
+}
+async function refreshState(id, generation) {
+  const run = await api("runs/" + id);
+  if (generation !== selection) return;
+  const changed = shownStatus !== run.status;
+  setStatus(run);
+  if (changed) await listRuns();
+}
+
+async function viewRun(id) {
+  const generation = ++selection;
+  stream?.close();
+  const run = await api("runs/" + id);
+  if (generation !== selection) return;
+  active = id;
+  const url = new URL(location.href);
+  url.searchParams.set("run", id);
+  history.replaceState(null, "", url);
+  el("title").textContent = "Run activity";
+  el("composer").hidden = true;
+  el("thread").replaceChildren();
+  entry("Your prompt", run.prompt, "user");
+  setStatus(run);
+  notice("");
+  const events = new EventSource("/api/runs/" + id + "/events");
+  stream = events;
+  const stateEvents = new Set(["queued", "planning", "working", "delegation", "approved", "answer", "completed", "failed", "interrupted", "cancelled"]);
+  events.onmessage = (message) => {
+    if (generation !== selection) return;
+    const event = JSON.parse(message.data);
+    entry(event.kind.replaceAll("_", " "), event.body, event.kind);
+    if (stateEvents.has(event.kind)) {
+      refreshState(id, generation).catch(error => notice(error.message));
     }
-  }
-  run.addEventListener("click", () => decide(true));
-  decline.addEventListener("click", () => decide(false));
+    if (["answer", "completed", "failed", "interrupted", "cancelled"].includes(event.kind)) events.close();
+  };
+  events.onopen = () => { if (generation === selection) notice(""); };
+  events.onerror = () => {
+    if (generation === selection) notice("Reconnecting to run activity…");
+    refreshState(id, generation).catch(error => notice(error.message));
+  };
+  await listRuns();
 }
 
-byId("composer").addEventListener("submit", async (event) => {
+function newRun(clearUrl = true) {
+  selection++;
+  active = null;
+  stream?.close();
+  if (clearUrl) {
+    const url = new URL(location.href);
+    url.searchParams.delete("run");
+    history.replaceState(null, "", url);
+  }
+  el("title").textContent = "New run";
+  el("context").textContent = [setup.codex ? "Codex available" : "", setup.openai ? "OpenAI worker available" : ""].filter(Boolean).join(" · ") || "Commander chat";
+  el("approval").hidden = true;
+  el("cancel").hidden = true;
+  el("composer").hidden = false;
+  el("thread").replaceChildren();
+  entry("Commander", "Submit a task to run on the VPS. Reopen it from Recent runs on any signed-in device.");
+  notice("");
+}
+
+el("new").addEventListener("click", () => {
+  newRun();
+  listRuns().catch(error => notice(error.message));
+});
+el("refresh").addEventListener("click", () => listRuns().catch(error => notice(error.message)));
+el("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const content = prompt.value.trim();
-  if (!content || busy || proposal || !model.value) return;
-  busy = true;
-  controls();
-  status.textContent = "Waiting for the model…";
-  const message = {role:"user", content};
+  el("send").disabled = true;
   try {
-    const reply = await call("chat", {
-      ...provider(), host:host.value || null, model:model.value,
-      messages:[...history.slice(-49), message]
+    const {id} = await api("runs", {
+      provider: el("provider").value, model: el("model").value, prompt: el("prompt").value
     });
-    history = [...history.slice(-49), message];
-    entry("You", content, "user");
-    if (prompt.value.trim() === content) prompt.value = "";
-    if (reply.text) {
-      history.push({role:"assistant", content:reply.text.slice(0, 10000)});
-      entry("Assistant", reply.text);
-    }
-    if (reply.proposal) showApproval(reply.proposal);
-    status.textContent = "";
+    el("prompt").value = "";
+    await viewRun(id);
   } catch (error) {
-    status.textContent = error.message;
+    notice(error.message);
   } finally {
-    busy = false;
-    controls();
+    el("send").disabled = !el("model").value;
   }
 });
-
-const empty = byId("empty").cloneNode(true);
-byId("clear").addEventListener("click", async () => {
-  if (proposal) {
-    busy = true;
-    controls();
-    try { await call("approve", {id:proposal.id, run:false}); }
-    catch (error) { status.textContent = error.message; }
-    proposal = null;
-    approval.replaceChildren();
-    busy = false;
-  }
-  history = [];
-  thread.replaceChildren(empty.cloneNode(true));
-  prompt.value = "";
-  status.textContent = "";
-  controls();
-});
-
-async function setup() {
-  controls();
-  try {
-    ({hosts, providers} = await call("setup"));
-    for (const [name] of providers) preset.add(new Option(name, name));
-    preset.add(new Option("Custom OpenAI-compatible", "Custom"));
-    base.value = providers[0][1];
-    host.add(new Option("No VPS selected", ""));
-    for (const item of hosts) host.add(new Option(item.id, item.id));
-    listModels();
-  } catch (error) {
-    status.textContent = error.message;
-  }
+for (const decision of ["approve", "decline", "cancel"]) {
+  el(decision).addEventListener("click", async () => {
+    if (!active) return;
+    const id = active;
+    const generation = selection;
+    try {
+      await api("runs/" + id + "/decision", {decision});
+      await refreshState(id, generation);
+    } catch (error) {
+      notice(error.message);
+    }
+  });
 }
-setup();
+
+signedIn().catch(error => {
+  signedOut();
+  if (error.message !== "Sign in to continue") el("login-status").textContent = error.message;
+});

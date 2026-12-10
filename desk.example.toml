@@ -1,0 +1,34 @@
+origin = "http://127.0.0.1:3210"
+bind = "127.0.0.1:3210"
+owner_email = "owner@example.com"
+workspace_root = "/var/lib/vps-agent-worker/workspaces"
+
+[[providers]]
+id = "kilo"
+name = "Kilo Gateway"
+base = "https://api.kilo.ai/api/openrouter"
+key_env = "KILO_API_KEY"
+
+[[providers]]
+id = "openai"
+name = "OpenAI"
+base = "https://api.openai.com/v1"
+key_env = "OPENAI_API_KEY"
+
+[[providers]]
+id = "openrouter"
+name = "OpenRouter"
+base = "https://openrouter.ai/api/v1"
+key_env = "OPENROUTER_API_KEY"
+
+# Enable with a server-side key and a model your account can use.
+# [openai_worker]
+# provider = "openai"
+# model = "gpt-5-mini"
+
+# Enable only after preparing a dedicated Codex installation and authentication.
+# [codex]
+# binary = "/usr/local/bin/codex"
+# bubblewrap = "/usr/bin/bwrap"
+# codex_home = "/var/lib/vps-agent-worker/.codex"
+# path = "/usr/local/bin:/usr/bin:/bin"

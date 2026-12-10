@@ -4,3 +4,5 @@
 .env.*
 *.pem
 *.key
+/desk.toml
+/workspaces

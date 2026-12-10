@@ -8,48 +8,58 @@
 <script defer src="/app.js"></script>
 </head>
 <body>
-<aside class="rail">
-  <div class="brand"><span aria-hidden="true">⌘</span><div>VPS Agent Desk<small>Operations console</small></div></div>
-  <section>
-    <h2>Provider</h2>
-    <label>Provider preset<select id="preset"></select></label>
-    <label>API base URL<input id="base" type="url" spellcheck="false"></label>
-    <label>API key<input id="key" type="password" autocomplete="off" placeholder="Bearer token"></label>
-    <button id="fetch" class="secondary">Fetch models</button>
-    <p id="catalog" role="status">Load the live provider catalog.</p>
-  </section>
-  <section>
-    <h2>Model</h2>
-    <label>Search catalog<input id="search" type="search" placeholder="Model name or ID"></label>
-    <div class="filters">
-      <label><input id="free" type="checkbox" checked> Free</label>
-      <label><input id="tools" type="checkbox"> Tool calling</label>
+<div id="login-view" hidden>
+  <form id="login" class="login-card">
+    <div class="brand"><span aria-hidden="true">⌘</span><div>VPS Agent Desk<small>Commander console</small></div></div>
+    <label>Email<input id="email" type="email" autocomplete="username" required></label>
+    <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit">Sign in</button>
+    <p id="login-status" role="status"></p>
+  </form>
+</div>
+<div id="desk" hidden>
+  <aside class="rail">
+    <div class="brand"><span aria-hidden="true">⌘</span><div>VPS Agent Desk<small>Commander console</small></div></div>
+    <button id="new" class="secondary">New run</button>
+    <section>
+      <h2>Commander model</h2>
+      <label>Provider<select id="provider"></select></label>
+      <button id="fetch" class="secondary">Fetch models</button>
+      <p id="catalog" role="status"></p>
+      <label>Search models<input id="search" type="search" placeholder="Model name or ID"></label>
+      <div class="filters">
+        <label><input id="free" type="checkbox"> Free</label>
+        <label><input id="tools" type="checkbox"> Tool calling</label>
+      </div>
+      <label>Model<select id="model"></select></label>
+    </section>
+    <section aria-label="Recent runs">
+      <div class="section-header"><h2>Recent runs</h2><button id="refresh" class="secondary">Refresh</button></div>
+      <div id="runs"></div>
+    </section>
+    <button id="logout" class="secondary">Sign out</button>
+  </aside>
+  <main>
+    <header class="top">
+      <div><h1 id="title">New run</h1><p id="context"></p></div>
+      <button id="cancel" class="secondary" hidden>Cancel run</button>
+    </header>
+    <div id="thread" role="log" aria-label="Run activity"></div>
+    <div id="approval" hidden>
+      <p>Approve this Codex task in a fresh VPS workspace?</p>
+      <pre id="approval-task"></pre>
+      <button id="approve">Approve</button>
+      <button id="decline" class="secondary">Decline</button>
     </div>
-    <label>Selected model<select id="model"></select></label>
-  </section>
-  <section>
-    <h2>VPS</h2>
-    <label>SSH profile<select id="host"></select></label>
-    <p id="profile"></p>
-  </section>
-</aside>
-<main>
-  <header class="top">
-    <div><h1>Agent workspace</h1><p id="context"></p></div>
-    <button id="clear" class="secondary">New conversation</button>
-  </header>
-  <div id="thread" role="log" aria-label="Conversation">
-    <div id="empty"><div class="terminal" aria-hidden="true">›_</div><h2>Start a conversation</h2><p>Choose a model to chat, or select a VPS profile to request an operation.</p></div>
-  </div>
-  <div id="approval"></div>
-  <footer>
-    <form id="composer">
-      <label class="sr-only" for="prompt">Message</label>
-      <textarea id="prompt" rows="2" maxlength="12000" placeholder="Ask about your VPS or an agent service…"></textarea>
-      <button id="send" type="submit">Send <span aria-hidden="true">↗</span></button>
-    </form>
-    <p id="status" role="status"></p>
-  </footer>
-</main>
+    <footer>
+      <form id="composer">
+        <label class="sr-only" for="prompt">Commander prompt</label>
+        <textarea id="prompt" rows="2" maxlength="12000" placeholder="Give the commander a task…" required></textarea>
+        <button id="send" type="submit">Start run</button>
+      </form>
+      <p id="status" role="status"></p>
+    </footer>
+  </main>
+</div>
 </body>
 </html>

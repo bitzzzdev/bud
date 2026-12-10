@@ -1,0 +1,106 @@
+use serde::Deserialize;
+use std::{collections::HashSet, path::PathBuf};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub origin: String,
+    pub bind: String,
+    pub owner_email: String,
+    pub workspace_root: PathBuf,
+    pub providers: Vec<Provider>,
+    pub openai_worker: Option<ApiWorker>,
+    pub codex: Option<Codex>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Provider {
+    pub id: String,
+    pub name: String,
+    pub base: String,
+    pub key_env: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApiWorker {
+    pub provider: String,
+    pub model: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Codex {
+    pub binary: PathBuf,
+    pub bubblewrap: PathBuf,
+    pub codex_home: PathBuf,
+    pub path: String,
+}
+
+impl Config {
+    pub fn load() -> Result<Self, Box<dyn std::error::Error>> {
+        let file = std::env::var("DESK_CONFIG").unwrap_or_else(|_| "desk.toml".into());
+        let config: Self = toml::from_str(&std::fs::read_to_string(file)?)?;
+        let origin = reqwest::Url::parse(&config.origin)?;
+        let local = config.local();
+        if origin.origin().ascii_serialization() != config.origin
+            || !(origin.scheme() == "https" || local)
+            || !config
+                .bind
+                .parse::<std::net::SocketAddr>()?
+                .ip()
+                .is_loopback()
+            || !config.workspace_root.is_absolute()
+            || config.owner_email.trim().is_empty()
+            || config.providers.is_empty()
+        {
+            return Err("Invalid origin, loopback bind, workspace root, owner or providers".into());
+        }
+        let mut ids = HashSet::new();
+        for provider in &config.providers {
+            if provider.id.is_empty() || !ids.insert(&provider.id) {
+                return Err("Provider IDs must be nonempty and unique".into());
+            }
+            provider.endpoint("models")?;
+        }
+        if let Some(worker) = &config.openai_worker
+            && (config.provider(&worker.provider).is_none() || worker.model.trim().is_empty())
+        {
+            return Err("OpenAI worker requires a configured provider and model".into());
+        }
+        if let Some(codex) = &config.codex
+            && ![&codex.binary, &codex.bubblewrap, &codex.codex_home]
+                .iter()
+                .all(|p| p.is_absolute())
+        {
+            return Err("Codex paths must be absolute".into());
+        }
+        Ok(config)
+    }
+
+    pub fn local(&self) -> bool {
+        self.origin.starts_with("http://127.0.0.1:")
+    }
+
+    pub fn provider(&self, id: &str) -> Option<&Provider> {
+        self.providers.iter().find(|p| p.id == id)
+    }
+}
+
+impl Provider {
+    pub fn endpoint(&self, suffix: &str) -> Result<reqwest::Url, &'static str> {
+        let mut url = reqwest::Url::parse(&self.base).map_err(|_| "Invalid provider URL")?;
+        let loopback = matches!(url.host_str(), Some("127.0.0.1" | "[::1]"));
+        if !(url.scheme() == "https" || (url.scheme() == "http" && loopback))
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+            || url.query().is_some()
+        {
+            return Err("Provider URL must use HTTPS or loopback HTTP");
+        }
+        url.set_path(&format!("{}/{}", url.path().trim_end_matches('/'), suffix));
+        Ok(url)
+    }
+}

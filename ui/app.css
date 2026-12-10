@@ -95,3 +95,5 @@ main{grid-row:2;min-height:70dvh}
 #thread{min-height:170px;max-height:55dvh}
 .source-row,.field-grid{grid-template-columns:minmax(0,1fr)}
 }
+
+.run-actions #resume-note{width:min(44vw,230px);font-size:13px}

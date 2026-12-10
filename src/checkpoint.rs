@@ -13,6 +13,8 @@ pub struct State {
     pub stalls: u8,
     pub recent_actions: Vec<String>,
     pub activity: String,
+    #[serde(default)]
+    pub resume_note: String,
     pub skills: String,
     pub advice: String,
     #[serde(default)]

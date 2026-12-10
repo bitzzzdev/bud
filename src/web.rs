@@ -464,6 +464,8 @@ enum Decision {
 #[derive(Deserialize)]
 struct DecisionRequest {
     decision: Decision,
+    #[serde(default)]
+    note: String,
 }
 
 async fn decide(
@@ -496,15 +498,20 @@ async fn decide(
         .await
         .map_err(unavailable)?,
         Decision::Resume => {
+            let note = input.note.trim();
+            if note.len() > 2000 || note.contains('\0') {
+                return Err(invalid("Resume note must fit in 2,000 bytes"));
+            }
             let count=db.execute(
                 "WITH changed AS (UPDATE runs SET status='delegated' WHERE id=$1 AND status='paused' AND task->>'worker'='bud' RETURNING id),
                  state AS (UPDATE native_checkpoints SET state=state || jsonb_build_object('stalls',0,'recent_actions','[]'::jsonb,
                       'activity',CASE WHEN pending THEN 'An action may have been interrupted. Inspect the project before continuing.' ELSE state->>'activity' END,
+                      'resume_note',COALESCE(NULLIF($2,''),state->>'resume_note',''),
                       'verified',CASE WHEN pending THEN false ELSE COALESCE((state->>'verified')::boolean,false) END,
                       'changed',pending OR COALESCE((state->>'changed')::boolean,false)), pending=false
                       WHERE run_id IN (SELECT id FROM changed))
                  INSERT INTO events (run_id,kind,body) SELECT id,'resumed','BUD will continue from its saved progress.' FROM changed",
-                &[&id]
+                &[&id,&note]
             ).await.map_err(unavailable)?;
             count == 1
         }

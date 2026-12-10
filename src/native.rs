@@ -91,6 +91,7 @@ pub async fn run(
         }}
     }}]);
     let mut state = checkpoint::load(app, id).await?;
+    checkpoint::save(app, id, &state, false).await?;
     let mut available = Vec::new();
     loop {
         if state.stalls >= 8 {
@@ -167,7 +168,7 @@ pub async fn run(
             .map(|agent| agent.name.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        messages.push(json!({"role":"user","content":format!("Saved supervisor context. Keep following the original task and permissions.\nAvailable advisers: {names}\nLast activity: {}\n{}\n{}",state.activity,state.skills,state.advice)}));
+        messages.push(json!({"role":"user","content":format!("Saved supervisor context. Keep following the original task and permissions.\nAvailable advisers: {names}\nLast activity: {}\nLatest owner resume note: {}\n{}\n{}",state.activity,state.resume_note,state.skills,state.advice)}));
         messages.extend(state.history.iter().cloned());
         let response = match provider::completion(
             &app.http,
@@ -233,6 +234,11 @@ pub async fn run(
             }
             Some(Action::Finish {..}) => Err("Verify the outcome before finishing. Edits require a successful registered development check after the latest change.".into()),
             Some(Action::Pause {summary}) if !summary.trim().is_empty() => {
+                state.activity=limit(&summary,1500);
+                state.history.push(json!({"role":"assistant","content":limit(text,4000),"tool_calls":calls}));
+                state.history.push(json!({"role":"tool","tool_call_id":call_id,"content":"Run paused. When the owner resumes, consider their latest note and continue from the current project state."}));
+                state.step+=1;
+                trim_history(&mut state.history);
                 checkpoint::save(app,id,&state,false).await?;
                 return Ok(Outcome::Paused(limit(&summary,16000)));
             }

@@ -181,7 +181,7 @@ Native coding runs continue across checkpoints until BUD finishes with
 verification, needs help, or is cancelled. BUD pauses on repeated lack of
 progress or model failures. After a restart, safe checkpoints resume and an
 in-flight tool action pauses for owner review. Use **Resume** to continue
-a paused run. Edits require a successful registered development check
+a paused run. You can include a note for BUD before resuming. Edits require a successful registered development check
 after the last change before BUD can declare completion.
 
 The dashboard layout is adapted from the

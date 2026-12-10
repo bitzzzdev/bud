@@ -189,6 +189,7 @@ function setStatus(run) {
     run.artifact ? "Artifact: " + run.artifact.url + "\nSHA-256: " + run.artifact.sha256 : ""
   ].filter(Boolean).join("\n\n") : "";
   el("resume").hidden = run.status !== "paused";
+  el("resume-note").hidden = run.status !== "paused";
   el("cancel").hidden = terminal.has(run.status) || run.status === "waiting_approval";
 }
 async function refreshState(id, generation) {
@@ -250,6 +251,8 @@ function newRun(clearUrl = true) {
   el("context").textContent = [setup.native ? "BUD coding tools available" : "", setup.codex ? "Codex available" : "", setup.openai ? "OpenAI worker available" : ""].filter(Boolean).join(" · ") || "Commander chat";
   el("approval").hidden = true;
   el("resume").hidden = true;
+  el("resume-note").hidden = true;
+  el("resume-note").value = "";
   el("cancel").hidden = true;
   el("composer").hidden = false;
   el("thread").replaceChildren();
@@ -283,7 +286,10 @@ for (const decision of ["approve", "decline", "cancel", "resume"]) {
     const id = active;
     const generation = selection;
     try {
-      await api("runs/" + id + "/decision", {decision});
+      const input = {decision};
+      if (decision === "resume") input.note = el("resume-note").value;
+      await api("runs/" + id + "/decision", input);
+      if (decision === "resume") el("resume-note").value = "";
       await refreshState(id, generation);
     } catch (error) {
       notice(error.message);

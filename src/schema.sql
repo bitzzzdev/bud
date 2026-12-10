@@ -23,3 +23,17 @@ CREATE TABLE IF NOT EXISTS events (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS events_run_id ON events(run_id, id);
+CREATE TABLE IF NOT EXISTS provider_settings (
+    id text PRIMARY KEY,
+    base text NOT NULL,
+    encrypted_key text
+);
+CREATE TABLE IF NOT EXISTS preferences (
+    singleton boolean PRIMARY KEY CHECK (singleton),
+    provider text NOT NULL,
+    model text NOT NULL,
+    worker_provider text NOT NULL DEFAULT '',
+    worker_model text NOT NULL DEFAULT ''
+);
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS project text NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS artifact jsonb;

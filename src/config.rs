@@ -8,18 +8,21 @@ pub struct Config {
     pub bind: String,
     pub owner_email: String,
     pub workspace_root: PathBuf,
+    pub project_root: Option<PathBuf>,
     pub providers: Vec<Provider>,
     pub openai_worker: Option<ApiWorker>,
     pub codex: Option<Codex>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Provider {
     pub id: String,
     pub name: String,
     pub base: String,
     pub key_env: Option<String>,
+    #[serde(skip)]
+    pub api_key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -36,6 +39,8 @@ pub struct Codex {
     pub bubblewrap: PathBuf,
     pub codex_home: PathBuf,
     pub path: String,
+    #[serde(default)]
+    pub desktop: bool,
 }
 
 impl Config {
@@ -52,6 +57,10 @@ impl Config {
                 .ip()
                 .is_loopback()
             || !config.workspace_root.is_absolute()
+            || config
+                .project_root
+                .as_ref()
+                .is_some_and(|p| !p.is_absolute())
             || config.owner_email.trim().is_empty()
             || config.providers.is_empty()
         {
@@ -77,6 +86,34 @@ impl Config {
             return Err("Codex paths must be absolute".into());
         }
         Ok(config)
+    }
+
+    pub fn project(&self, selection: &str) -> Result<Option<PathBuf>, &'static str> {
+        use std::path::{Component, Path};
+        if selection.is_empty() {
+            return Ok(None);
+        }
+        if selection.len() > 512
+            || Path::new(selection)
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_)))
+        {
+            return Err("Enter a project directory relative to the approved project root");
+        }
+        let root = self
+            .project_root
+            .as_ref()
+            .ok_or("VPS project access is disabled")?
+            .canonicalize()
+            .map_err(|_| "Project root unavailable")?;
+        let directory = root
+            .join(selection)
+            .canonicalize()
+            .map_err(|_| "Project directory unavailable")?;
+        if directory == root || !directory.starts_with(&root) || !directory.is_dir() {
+            return Err("Project must be a directory under the approved root");
+        }
+        Ok(Some(directory))
     }
 
     pub fn local(&self) -> bool {

@@ -1,6 +1,8 @@
+mod artifact;
 mod config;
 mod db;
 mod provider;
+mod settings;
 mod web;
 mod worker;
 

@@ -14,11 +14,13 @@ pub async fn send(
         Method::GET
     };
     let mut request = client.request(method, provider.endpoint(operation)?);
-    if let Some(key) = provider
-        .key_env
-        .as_ref()
-        .and_then(|name| std::env::var(name).ok())
-    {
+    let key = provider.api_key.clone().or_else(|| {
+        provider
+            .key_env
+            .as_ref()
+            .and_then(|name| std::env::var(name).ok())
+    });
+    if let Some(key) = key {
         request = request.bearer_auth(key);
     }
     if let Some(body) = body {

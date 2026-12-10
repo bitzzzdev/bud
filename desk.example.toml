@@ -1,6 +1,8 @@
 origin = "http://127.0.0.1:3210"
 bind = "127.0.0.1:3210"
 owner_email = "owner@example.com"
+
+# project_root = "/srv/bud-projects"
 workspace_root = "/var/lib/vps-agent-worker/workspaces"
 
 [[providers]]
@@ -32,3 +34,4 @@ key_env = "OPENROUTER_API_KEY"
 # bubblewrap = "/usr/bin/bwrap"
 # codex_home = "/var/lib/vps-agent-worker/.codex"
 # path = "/usr/local/bin:/usr/bin:/bin"
+# desktop = false

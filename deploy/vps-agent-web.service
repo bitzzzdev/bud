@@ -1,5 +1,5 @@
 [Unit]
-Description=VPS Agent Desk API
+Description=BUD API
 After=network-online.target docker.service
 Wants=network-online.target
 
@@ -8,7 +8,7 @@ User=vps-agent-web
 Group=vps-agent-web
 Environment=DESK_CONFIG=/etc/vps-agent-desk/desk.toml
 EnvironmentFile=/etc/vps-agent-desk/web.env
-ExecStart=/usr/local/bin/vps-agent-desk web
+ExecStart=/usr/local/bin/bud web
 Restart=always
 RestartSec=4
 UMask=0077

@@ -1,4 +1,4 @@
-# VPS Agent Desk
+# BUD
 
 A Rust web API and background commander for running model-assisted work on a VPS. Sign in from a phone or desktop, choose a model, and submit a prompt. The browser can disconnect after submission. PostgreSQL persists the run and the worker keeps executing on the server.
 
@@ -20,23 +20,23 @@ Install a current stable Rust toolchain, PostgreSQL 17 or Docker with Compose, a
    ```bash
    read -r -s -p 'Desk password: ' desk_password
    printf '\n'
-   printf '%s' "$desk_password" | target/release/vps-agent-desk hash-password
+   printf '%s' "$desk_password" | target/release/bud hash-password
    unset desk_password
    ```
 
 5. Export `DESK_PASSWORD_HASH` with that Argon2id hash and `DATABASE_URL` with your loopback connection string. Export provider API keys such as `KILO_API_KEY` or `OPENAI_API_KEY` on the server. Keep those values outside Git.
 
    ```sh
-   target/release/vps-agent-desk web
+   target/release/bud web
    # In another terminal with DATABASE_URL and the provider keys set:
-   target/release/vps-agent-desk worker
+   target/release/bud worker
    ```
 
 6. Open `http://127.0.0.1:3210` and sign in. Kilo model discovery can work without a key. Inference depends on the provider's account, model, and rate limits. Select a tool-capable model to delegate if workers are enabled.
 
 ## Deploy to a Linux VPS
 
-1. Point a DNS name at the VPS and install Caddy, Docker with Compose, and the compiled binary at `/usr/local/bin/vps-agent-desk`.
+1. Point a DNS name at the VPS and install Caddy, Docker with Compose, and the compiled binary at `/usr/local/bin/bud`.
 2. Start PostgreSQL with the Compose file using a private deployment directory and a strong database password. PostgreSQL and the Rust API are bound to loopback. Keep database connections on the VPS, as the sample connection uses a local plaintext transport. Expose HTTPS through Caddy, and preserve its automatic certificate management.
 3. Create dedicated, unprivileged system users `vps-agent-web` and `vps-agent-worker`. Install the example config as `/etc/vps-agent-desk/desk.toml`. Set `origin` to your exact HTTPS origin, with no trailing slash. Leave the loopback `bind` unchanged unless the proxy upstream is updated too.
 4. Create root-readable `/etc/vps-agent-desk/web.env` with `DATABASE_URL`, `DESK_PASSWORD_HASH` and the provider keys for catalog access. Create root-readable `worker.env` in the same directory with `DATABASE_URL` and the keys used for commander and text-worker inference. Quote the hash so that its dollar signs are preserved. For example, set `DESK_PASSWORD_HASH='$argon2id$…'`. The worker does not need the owner password hash.
@@ -50,3 +50,16 @@ Enable `[openai_worker]` only when the provider and model in that block are avai
 Enable `[codex]` after installing Bubblewrap, a standalone Codex CLI binary that supports the configured flags, and authenticating it under the dedicated worker account. Keep its login and home separate from your own. Create the configured Codex home and use a Linux host that allows unprivileged Bubblewrap namespaces. Set `binary` to the actual Codex executable, since package manager wrapper scripts may rely on files outside the sandbox mounts. The app clears the child environment and starts Bubblewrap with a dedicated process namespace and a filesystem containing a fresh workspace, the Codex home, runtime files and certificate/DNS configuration. The CLI can reach its provider. Its own workspace-write sandbox disables network access for model shell commands. The process does not receive the web password hash or provider API keys via the command line or inherited environment. Each approval is tied to one stored task. Use the same worker account only for this application's work, with no sudo or unrelated credentials, and inspect the workspace before moving results into another project. The dedicated Codex home contains the CLI’s own authentication. Keep it out of the workspaces and verify the installed CLI’s sandbox behavior before enabling the adapter. Run work from untrusted users on separately isolated infrastructure.
 
 The app is a single-owner service. It uses an Argon2id password hash, persistent sign-in throttling, server-side sessions, and secure cookies under HTTPS. Keep provider configuration server-side. Worker prompts, transcripts and workspaces may contain private project data. Treat database and workspace backups accordingly.
+
+
+## Use BUD from localhost on a laptop or Android
+
+Run the BUD API and worker on the VPS with the sample loopback origin and bind. On Android, install Python and OpenSSH in Termux. On either client, run `python tools/bud-connect.py`, open `http://127.0.0.1:3211`, and enter the VPS address, SSH port, username and optional private key path. First verify the VPS host key using OpenSSH and store it in your local known_hosts. Load your key in an SSH agent if it requires a passphrase. After connecting, open `http://127.0.0.1:3210` and sign in to BUD. The connector holds the tunnel locally and keeps its form values in memory. Disconnecting the client leaves queued and started VPS jobs running.
+
+## Configure providers, models, and VPS projects
+
+Generate a 32-byte key with `openssl rand -hex 32` and set the same `BUD_SETTINGS_KEY` in the web and worker environments before storing API keys. Keep this key with your private deployment configuration and back it up separately from PostgreSQL. In BUD's **Settings**, configure API endpoints, enter or clear provider keys, and save commander and text-worker models. Saved API keys are encrypted in PostgreSQL and the settings response exposes only their presence. Existing environment keys remain available until overridden or cleared. Listener, owner authentication, database connection, permitted project root and executable paths remain VPS operator settings.
+
+Set `project_root` to a dedicated VPS directory for projects. Add a named project such as `ATY`, then enter that relative path when submitting a BUD run. The approved Codex worker mounts it read-only at `/project` and can build or test copies in `/workspace`. Keep credentials outside these source trees. The workspace can start with a verified artifact staged inside the named project. For this repository, download the exact GitHub Actions artifact using `gh run download` and check `sha256sum -c bud.sha256` before staging it. Installing a system-wide binary remains an operator action.
+
+For GUI testing of copied or staged apps, install `xvfb`, `xauth`, and the required browser or desktop test tools on the VPS and enable `desktop = true` in the Codex configuration. BUD starts each Codex run with a separate virtual display, where the worker can run suitable UI test tools for clicking and dragging. GPU-dependent apps or tools requiring network access need a separately configured test environment. The timeline shows the command, captured output and any progress messages the worker emits.

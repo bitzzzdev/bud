@@ -3,14 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VPS Agent Desk</title>
+<title>BUD</title>
 <link rel="stylesheet" href="/app.css">
 <script defer src="/app.js"></script>
+<script defer src="/settings.js"></script>
 </head>
 <body>
 <div id="login-view" hidden>
   <form id="login" class="login-card">
-    <div class="brand"><span aria-hidden="true">⌘</span><div>VPS Agent Desk<small>Commander console</small></div></div>
+    <div class="brand"><span aria-hidden="true">⌘</span><div>BUD<small>Agent console</small></div></div>
     <label>Email<input id="email" type="email" autocomplete="username" required></label>
     <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
     <button type="submit">Sign in</button>
@@ -19,7 +20,7 @@
 </div>
 <div id="desk" hidden>
   <aside class="rail">
-    <div class="brand"><span aria-hidden="true">⌘</span><div>VPS Agent Desk<small>Commander console</small></div></div>
+    <div class="brand"><span aria-hidden="true">⌘</span><div>BUD<small>Agent console</small></div></div>
     <button id="new" class="secondary">New run</button>
     <section>
       <h2>Commander model</h2>
@@ -37,6 +38,7 @@
       <div class="section-header"><h2>Recent runs</h2><button id="refresh" class="secondary">Refresh</button></div>
       <div id="runs"></div>
     </section>
+    <button id="show-settings" class="secondary">Settings</button>
     <button id="logout" class="secondary">Sign out</button>
   </aside>
   <main>
@@ -54,6 +56,12 @@
     <footer>
       <form id="composer">
         <label class="sr-only" for="prompt">Commander prompt</label>
+        <label id="project-field" hidden>VPS project folder<input id="project" maxlength="512" placeholder="e.g. ATY"></label>
+        <details id="artifact-fields">
+          <summary>Attach a GitHub Release binary</summary>
+          <label>Release download URL<input id="artifact-url" type="url"></label>
+          <label>Expected SHA-256<input id="artifact-sha" pattern="[a-fA-F0-9]{64}"></label>
+        </details>
         <textarea id="prompt" rows="2" maxlength="12000" placeholder="Give the commander a task…" required></textarea>
         <button id="send" type="submit">Start run</button>
       </form>
@@ -61,5 +69,26 @@
     </footer>
   </main>
 </div>
+<dialog id="settings">
+  <header class="section-header"><h2>Settings</h2><button id="close-settings" class="secondary">Close</button></header>
+  <p id="settings-origin"></p>
+  <form id="provider-settings">
+    <h3>Provider connection</h3>
+    <label>Provider<select id="settings-provider"></select></label>
+    <label>API base URL<input id="settings-base" type="url" required></label>
+    <label>New API key<input id="settings-key" type="password" autocomplete="new-password"></label>
+    <label class="inline"><input id="settings-clear-key" type="checkbox"> Remove saved key</label>
+    <button>Save provider</button>
+  </form>
+  <form id="defaults-settings">
+    <h3>Models</h3>
+    <label>Default provider<select id="settings-default"></select></label>
+    <label>Default model ID<input id="settings-model"></label>
+    <label>Text worker provider<select id="settings-worker"></select></label>
+    <label>Text worker model ID<input id="settings-worker-model"></label>
+    <button>Save models</button>
+  </form>
+  <p id="settings-status" role="status"></p>
+</dialog>
 </body>
 </html>

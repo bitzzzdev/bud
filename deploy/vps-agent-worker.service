@@ -1,5 +1,5 @@
 [Unit]
-Description=VPS Agent Desk commander and workers
+Description=BUD commander and workers
 After=network-online.target vps-agent-web.service
 Wants=network-online.target vps-agent-web.service
 
@@ -8,7 +8,7 @@ User=vps-agent-worker
 Group=vps-agent-worker
 Environment=DESK_CONFIG=/etc/vps-agent-desk/desk.toml
 EnvironmentFile=/etc/vps-agent-desk/worker.env
-ExecStart=/usr/local/bin/vps-agent-desk worker
+ExecStart=/usr/local/bin/bud worker
 StateDirectory=vps-agent-worker
 WorkingDirectory=/var/lib/vps-agent-worker
 Restart=always

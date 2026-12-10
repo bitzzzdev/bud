@@ -1,4 +1,4 @@
-use crate::{App, db, provider};
+use crate::{App, artifact::Artifact, db, provider, settings};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use axum::{
     Json, Router,
@@ -99,6 +99,15 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
                 )
             }),
         )
+        .route(
+            "/settings.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../ui/settings.js"),
+                )
+            }),
+        )
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/setup", get(setup))
@@ -107,6 +116,8 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/runs/{id}", get(detail))
         .route("/api/runs/{id}/events", get(events))
         .route("/api/runs/{id}/decision", post(decide))
+        .route("/api/settings", get(get_settings).post(set_preferences))
+        .route("/api/settings/{provider}", post(save_provider))
         .with_state(state.clone())
         .layer(middleware::from_fn_with_state(state.clone(), boundary));
     let listener = tokio::net::TcpListener::bind(&state.app.config.bind).await?;
@@ -284,12 +295,10 @@ async fn setup(State(web): State<Web>) -> Json<Value> {
 }
 
 async fn models(State(web): State<Web>, Path(id): Path<String>) -> Api {
-    let p = web
-        .app
-        .config
-        .provider(&id)
-        .ok_or(invalid("Unknown provider"))?;
-    provider::models(&web.app.http, p)
+    let p = settings::resolve(&web.app, &id)
+        .await
+        .map_err(|e| error(StatusCode::BAD_REQUEST, &e))?;
+    provider::models(&web.app.http, &p)
         .await
         .map(Json)
         .map_err(|e| error(StatusCode::BAD_GATEWAY, &e))
@@ -311,6 +320,9 @@ struct Create {
     provider: String,
     model: String,
     prompt: String,
+    #[serde(default)]
+    project: String,
+    artifact: Option<Artifact>,
 }
 
 async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
@@ -326,17 +338,28 @@ async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
             "Choose a provider and model and enter a prompt within the size limit",
         ));
     }
+    web.app
+        .config
+        .project(input.project.trim())
+        .map_err(invalid)?;
+    if let Some(artifact) = &input.artifact {
+        artifact.validate().map_err(invalid)?;
+    }
+    let artifact = input.artifact.map(|artifact| json!(artifact));
     let id = Uuid::new_v4().to_string();
     web.app.db.execute(
-        "WITH added AS (INSERT INTO runs (id,status,provider,model,prompt) VALUES ($1,'queued',$2,$3,$4) RETURNING id)
+        "WITH added AS (INSERT INTO runs (id,status,provider,model,prompt,project,artifact) VALUES ($1,'queued',$2,$3,$4,$5,$6) RETURNING id)
          INSERT INTO events (run_id,kind,body) SELECT id,'queued','Run queued on the VPS' FROM added",
-        &[&id,&input.provider,&model,&prompt]
+        &[&id,&input.provider,&model,&prompt,&input.project.trim(),&artifact]
     ).await.map_err(unavailable)?;
     Ok(Json(json!({"id":id})))
 }
 
 async fn detail(State(web): State<Web>, Path(id): Path<String>) -> Api {
-    let query = format!("SELECT {}, task FROM runs WHERE id=$1", db::RUN_FIELDS);
+    let query = format!(
+        "SELECT {}, task, project, artifact FROM runs WHERE id=$1",
+        db::RUN_FIELDS
+    );
     let row = web
         .app
         .db
@@ -345,7 +368,11 @@ async fn detail(State(web): State<Web>, Path(id): Path<String>) -> Api {
         .map_err(unavailable)?
         .ok_or(error(StatusCode::NOT_FOUND, "Run not found"))?;
     let task: Option<Value> = row.get(6);
+    let project: String = row.get(7);
+    let artifact: Option<Value> = row.get(8);
     let mut details = db::run(row);
+    details["artifact"] = json!(artifact);
+    details["project"] = json!(project);
     if details["status"] == "waiting_approval" {
         details["approval"] = task.unwrap_or(Value::Null);
     }
@@ -459,4 +486,83 @@ async fn decide(
         ));
     }
     Ok(Json(json!({"updated":true})))
+}
+
+async fn get_settings(State(web): State<Web>) -> Api {
+    let app = &web.app;
+    let mut providers = Vec::new();
+    for preset in &app.config.providers {
+        let row=app.db.query_opt("SELECT base, encrypted_key IS NOT NULL AND encrypted_key<>'' AS saved, encrypted_key='' AS cleared FROM provider_settings WHERE id=$1", &[&preset.id]).await.map_err(unavailable)?;
+        let (base, saved, cleared) = row
+            .map(|row| {
+                (
+                    row.get::<_, String>(0),
+                    row.get::<_, Option<bool>>(1).unwrap_or(false),
+                    row.get::<_, Option<bool>>(2).unwrap_or(false),
+                )
+            })
+            .unwrap_or_else(|| (preset.base.clone(), false, false));
+        let has_key = saved
+            || (!cleared
+                && base == preset.base
+                && preset
+                    .key_env
+                    .as_ref()
+                    .is_some_and(|name| std::env::var_os(name).is_some()));
+        providers.push(json!({"id":preset.id,"name":preset.name,"base":base,"has_key":has_key}));
+    }
+    let row = app
+        .db
+        .query_opt(
+            "SELECT provider,model FROM preferences WHERE singleton",
+            &[],
+        )
+        .await
+        .map_err(unavailable)?;
+    let (provider, model) = row
+        .map(|row| (row.get::<_, String>(0), row.get::<_, String>(1)))
+        .unwrap_or_default();
+    let worker = settings::worker(app)
+        .await
+        .map_err(|e| error(StatusCode::SERVICE_UNAVAILABLE, &e))?;
+    Ok(Json(
+        json!({"providers":providers,"provider":provider,"model":model,"worker":worker,
+        "origin":app.config.origin,"projects":app.config.project_root.is_some(),
+        "can_save_keys":std::env::var_os("BUD_SETTINGS_KEY").is_some()}),
+    ))
+}
+#[derive(Deserialize)]
+struct Preferences {
+    provider: String,
+    model: String,
+    worker_provider: String,
+    worker_model: String,
+}
+async fn set_preferences(State(web): State<Web>, Json(input): Json<Preferences>) -> Api {
+    let app = &web.app;
+    if app.config.provider(&input.provider).is_none()
+        || input.model.len() > 512
+        || input.worker_model.len() > 512
+        || (!input.worker_provider.is_empty()
+            && (input.worker_model.trim().is_empty()
+                || app.config.provider(&input.worker_provider).is_none()))
+    {
+        return Err(invalid("Select valid default and worker models"));
+    }
+    app.db.execute(
+        "INSERT INTO preferences VALUES (true,$1,$2,$3,$4) ON CONFLICT(singleton) DO UPDATE SET
+         provider=EXCLUDED.provider, model=EXCLUDED.model, worker_provider=EXCLUDED.worker_provider,worker_model=EXCLUDED.worker_model",
+        &[&input.provider,&input.model.trim(),&input.worker_provider,&input.worker_model.trim()]
+    ).await.map_err(unavailable)?;
+    Ok(Json(json!({"saved":true})))
+}
+async fn save_provider(
+    State(web): State<Web>,
+    Path(id): Path<String>,
+    Json(input): Json<settings::ProviderUpdate>,
+) -> Api {
+    settings::save(&web.app, &id, input)
+        .await
+        .map_err(|e| invalid(&e))?;
+    Ok(Json(json!({"saved":true})))
 }

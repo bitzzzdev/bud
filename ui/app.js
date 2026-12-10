@@ -35,13 +35,16 @@ function signedOut() {
 
 async function signedIn() {
   setup = await api("setup");
+  const settings = await api("settings");
   el("login-view").hidden = true;
   el("desk").hidden = false;
   el("provider").replaceChildren(...setup.providers.map(p => new Option(p.name, p.id)));
-  el("free").checked = el("provider").value === "kilo";
+  if (settings.provider) el("provider").value = settings.provider;
+  el("project-field").hidden = !settings.projects;
+  el("free").checked = el("provider").value === "kilo" && !settings.model;
   newRun(false);
   const id = new URL(location.href).searchParams.get("run");
-  loadModels();
+  loadModels(settings.model);
   if (id) await viewRun(id);
   else await listRuns();
 }
@@ -72,9 +75,9 @@ el("logout").addEventListener("click", async () => {
 });
 function notice(message) { el("status").textContent = message; }
 
-async function loadModels() {
+async function loadModels(preferred) {
   const id = el("provider").value;
-  const priorModel = el("model").value;
+  const priorModel = typeof preferred === "string" ? preferred : el("model").value;
   el("fetch").disabled = true;
   el("provider").disabled = true;
   catalog = [];
@@ -146,10 +149,14 @@ async function listRuns() {
 
 function setStatus(run) {
   shownStatus = run.status;
-  el("context").textContent = run.model + " · " + run.status.replaceAll("_", " ");
+  el("context").textContent = [run.model, run.project, run.status.replaceAll("_", " ")].filter(Boolean).join(" · ");
   const pending = run.status === "waiting_approval" && run.approval?.worker === "codex";
   el("approval").hidden = !pending;
-  el("approval-task").textContent = pending ? run.approval.instruction : "";
+  el("approval-task").textContent = pending ? [
+    run.approval.instruction,
+    run.project ? "VPS project (read-only): " + run.project : "",
+    run.artifact ? "Artifact: " + run.artifact.url + "\nSHA-256: " + run.artifact.sha256 : ""
+  ].filter(Boolean).join("\n\n") : "";
   el("cancel").hidden = terminal.has(run.status) || run.status === "waiting_approval";
 }
 async function refreshState(id, generation) {
@@ -181,7 +188,8 @@ async function viewRun(id) {
   events.onmessage = (message) => {
     if (generation !== selection) return;
     const event = JSON.parse(message.data);
-    entry(event.kind.replaceAll("_", " "), event.body, event.kind);
+    const label = {commander:"BUD · Plan", progress:"Codex · Progress", answer:"BUD · Result"}[event.kind];
+    entry(label || event.kind.replaceAll("_", " "), event.body, event.kind);
     if (stateEvents.has(event.kind)) {
       refreshState(id, generation).catch(error => notice(error.message));
     }
@@ -224,7 +232,7 @@ el("composer").addEventListener("submit", async (event) => {
   el("send").disabled = true;
   try {
     const {id} = await api("runs", {
-      provider: el("provider").value, model: el("model").value, prompt: el("prompt").value
+      provider: el("provider").value, model: el("model").value, project: el("project").value, artifact: el("artifact-url").value || el("artifact-sha").value ? {url:el("artifact-url").value, sha256:el("artifact-sha").value} : null, prompt: el("prompt").value
     });
     el("prompt").value = "";
     await viewRun(id);

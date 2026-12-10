@@ -1,10 +1,12 @@
 [package]
-name = "vps-agent-desk"
+name = "bud"
 version = "0.2.0"
 edition = "2024"
 
 [dependencies]
 argon2 = "0.5"
+aes-gcm = "0.10"
+hex = "0.4"
 nix = { version = "0.30", features = ["signal", "process"] }
 async-stream = "0.3"
 axum = "0.8"

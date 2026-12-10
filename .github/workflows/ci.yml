@@ -1,0 +1,27 @@
+name: BUD CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - run: |
+          printf '%s' 'ci-fixture-password' | ./target/release/bud hash-password | grep -F '$argon2id$'
+          cd target/release
+          sha256sum bud > bud.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bud-linux-x86_64-${{ github.sha }}
+          path: |
+            target/release/bud
+            target/release/bud.sha256

@@ -35,3 +35,11 @@ key_env = "OPENROUTER_API_KEY"
 # codex_home = "/var/lib/vps-agent-worker/.codex"
 # path = "/usr/local/bin:/usr/bin:/bin"
 # desktop = false
+
+# Enable BUD's own coding tools for owner-approved projects.
+# [native]
+# bubblewrap = "/usr/bin/bwrap"
+#
+# Optional exact check commands. Installed tools must be visible under /usr.
+# [native.checks]
+# "fizz test" = ["/usr/local/bin/fizz", "test"]

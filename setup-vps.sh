@@ -14,10 +14,9 @@ case $(uname -m) in
     *) arch= ;;
 esac
 [[ $version == latest || $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || die 'BUD_VERSION must be latest or a release tag such as v0.2.0.'
-for tool in openssl docker tmux curl tar sha256sum python3; do
+for tool in openssl tmux curl tar sha256sum python3; do
     command -v "$tool" >/dev/null || die "Install $tool first."
 done
-docker compose version >/dev/null
 mkdir -p "$root"
 root=$(cd -- "$root" && pwd -P)
 # A distinct, private directory keeps unrelated shell files and sessions out of scope.
@@ -55,6 +54,10 @@ install_release() {
     for member in bud desk.example.toml compose.yaml; do
         tar -xOzf "$scratch/$archive" "$member" > "$scratch/release/$member" || die "Missing release member: $member"
     done
+    if [[ $version == latest ]] && ! grep -q '^# \[native\]' "$scratch/release/desk.example.toml"; then
+        printf 'Latest release predates the built-in coding worker.\n'
+        return 4
+    fi
     chmod 700 "$scratch/release/bud"
     payload="$scratch/release"
 }
@@ -100,6 +103,10 @@ quote = lambda s: json.dumps(s, ensure_ascii=False)
 text = pathlib.Path(template).read_text().replace('"owner@example.com"', quote(email))
 text = text.replace('# project_root = "/srv/bud-projects"', 'project_root = ' + quote(root + '/projects'))
 text = text.replace('"/var/lib/vps-agent-worker/workspaces"', quote(root + '/workspaces'))
+import shutil
+bwrap = shutil.which("bwrap")
+if bwrap and '# [native]' in text:
+    text = text.replace('# [native]\n# bubblewrap = "/usr/bin/bwrap"', '[native]\nbubblewrap = ' + quote(bwrap))
 with open(dest, "x") as file:
     file.write(text)
 PY
@@ -112,16 +119,27 @@ if [[ ! -f "$root/runtime.env" ]]; then
     [[ $password == "$confirmation" ]] || die 'Passwords did not match.'
     hash=$(printf '%s' "$password" | "$payload/bud" hash-password) || die 'Could not create password hash.'
     unset password confirmation
-    database_password=$(openssl rand -hex 32)
     key=$(openssl rand -hex 32)
+    if [[ -n ${BUD_DATABASE_URL:-} ]]; then
+        database_url=$BUD_DATABASE_URL
+        database_mode=external
+    else
+        database_mode=native
+        database_url=$(python3 - "$root" "$(id -un)" <<'PYPG'
+from urllib.parse import urlencode, quote
+import sys
+print("postgresql:///postgres?" + urlencode({"host": sys.argv[1] + "/pgsocket", "user": sys.argv[2]}, quote_via=quote))
+PYPG
+)
+    fi
     {
-        printf 'POSTGRES_PASSWORD=%s\n' "$database_password"
-        printf 'DATABASE_URL=postgresql://vpsdesk:%s@127.0.0.1:5432/vpsdesk\n' "$database_password"
+        printf 'BUD_POSTGRES_MODE=%s\n' "$database_mode"
+        printf 'DATABASE_URL=%q\n' "$database_url"
         printf 'BUD_SETTINGS_KEY=%s\n' "$key"
         printf "DESK_PASSWORD_HASH='%s'\n" "$hash"
     } > "$root/runtime.env.new"
     mv -- "$root/runtime.env.new" "$root/runtime.env"
-    unset key hash database_password
+    unset key hash database_url
 fi
 chmod 600 "$root/runtime.env" "$root/desk.toml"
 install -m 700 "$payload/bud" "$root/bud.new"
@@ -129,7 +147,40 @@ mv -- "$root/bud.new" "$root/bud"
 install -m 600 "$payload/compose.yaml" "$root/compose.yaml"
 cd -- "$root"
 socket="bud-$(printf %s "$root" | sha256sum | cut -c1-12)"
-docker compose --project-name bud --env-file runtime.env -f compose.yaml up -d --wait
+mode=$(sed -n 's/^BUD_POSTGRES_MODE=//p' runtime.env)
+case "$mode" in
+    native)
+        [[ $(id -u) != 0 ]] || die 'Run BUD as an unprivileged user. PostgreSQL does not run as root.'
+        pgbin=${BUD_PG_BIN:-}
+        if [[ -z $pgbin ]] && command -v pg_config >/dev/null; then pgbin=$(pg_config --bindir); fi
+        if [[ -z $pgbin ]] && command -v pg_ctl >/dev/null; then pgbin=$(dirname -- "$(command -v pg_ctl)"); fi
+        [[ -n $pgbin && -x "$pgbin/pg_ctl" && -x "$pgbin/initdb" ]] ||
+            die 'Install the PostgreSQL server tools or set BUD_PG_BIN to their directory.'
+        mkdir -p pgsocket
+        chmod 700 pgsocket
+        if [[ ! -f pgdata/PG_VERSION ]]; then
+            "$pgbin/initdb" -D "$root/pgdata" --auth-local=peer --auth-host=reject --no-instructions
+            python3 - "$root" <<'PYPG'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+socket = str(root / "pgsocket").replace("\\", "\\\\").replace("'", "''")
+with (root / "pgdata" / "postgresql.conf").open("a") as config:
+    config.write("\nlisten_addresses = ''\nunix_socket_permissions = 0700\nunix_socket_directories = '" + socket + "'\n")
+PYPG
+        fi
+        if ! "$pgbin/pg_ctl" status -D "$root/pgdata" >/dev/null; then
+            "$pgbin/pg_ctl" start -D "$root/pgdata" -l "$root/postgres.log" -w
+        fi
+        ;;
+    external) ;;
+    "")
+        if grep -q '^POSTGRES_PASSWORD=' runtime.env; then
+            command -v docker >/dev/null || die 'This existing installation uses a Docker PostgreSQL database. Start it or migrate its data to a native database.'
+            docker compose --project-name bud --env-file runtime.env -f compose.yaml up -d --wait
+        fi
+        ;;
+    *) die 'Invalid BUD_POSTGRES_MODE in runtime.env.' ;;
+esac
 if tmux -L "$socket" has-session -t =web 2>/dev/null; then
     tmux -L "$socket" kill-session -t =web
 fi

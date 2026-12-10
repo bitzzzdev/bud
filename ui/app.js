@@ -150,11 +150,15 @@ async function listRuns() {
 function setStatus(run) {
   shownStatus = run.status;
   el("context").textContent = [run.model, run.project, run.status.replaceAll("_", " ")].filter(Boolean).join(" · ");
-  const pending = run.status === "waiting_approval" && run.approval?.worker === "codex";
+  const pending = run.status === "waiting_approval" && ["codex", "bud"].includes(run.approval?.worker);
   el("approval").hidden = !pending;
+  const native = run.approval?.worker === "bud";
+  el("approval-question").textContent = native
+    ? "Allow BUD to edit this project and run isolated development checks?"
+    : "Approve this Codex task in a fresh VPS workspace?";
   el("approval-task").textContent = pending ? [
     run.approval.instruction,
-    run.project ? "VPS project (read-only): " + run.project : "",
+    run.project ? (native ? "Writable project: " : "VPS project (read-only): ") + run.project : "",
     run.artifact ? "Artifact: " + run.artifact.url + "\nSHA-256: " + run.artifact.sha256 : ""
   ].filter(Boolean).join("\n\n") : "";
   el("cancel").hidden = terminal.has(run.status) || run.status === "waiting_approval";
@@ -188,7 +192,7 @@ async function viewRun(id) {
   events.onmessage = (message) => {
     if (generation !== selection) return;
     const event = JSON.parse(message.data);
-    const label = {commander:"BUD · Plan", progress:"Codex · Progress", answer:"BUD · Result"}[event.kind];
+    const label = {commander:"BUD · Plan", progress:"Progress", blocked:"Action blocked", answer:"BUD · Result"}[event.kind];
     entry(label || event.kind.replaceAll("_", " "), event.body, event.kind);
     if (stateEvents.has(event.kind)) {
       refreshState(id, generation).catch(error => notice(error.message));
@@ -213,7 +217,7 @@ function newRun(clearUrl = true) {
     history.replaceState(null, "", url);
   }
   el("title").textContent = "New run";
-  el("context").textContent = [setup.codex ? "Codex available" : "", setup.openai ? "OpenAI worker available" : ""].filter(Boolean).join(" · ") || "Commander chat";
+  el("context").textContent = [setup.native ? "BUD coding tools available" : "", setup.codex ? "Codex available" : "", setup.openai ? "OpenAI worker available" : ""].filter(Boolean).join(" · ") || "Commander chat";
   el("approval").hidden = true;
   el("cancel").hidden = true;
   el("composer").hidden = false;

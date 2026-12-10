@@ -1,6 +1,7 @@
 mod artifact;
 mod config;
 mod db;
+mod native;
 mod provider;
 mod settings;
 mod web;

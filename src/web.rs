@@ -290,7 +290,7 @@ async fn setup(State(web): State<Web>) -> Json<Value> {
     let config = &web.app.config;
     Json(json!({
         "providers":config.providers.iter().map(|p|json!({"id":p.id,"name":p.name})).collect::<Vec<_>>(),
-        "codex":config.codex.is_some(),"openai":config.openai_worker.is_some()
+        "native":config.native.is_some(),"codex":config.codex.is_some(),"openai":config.openai_worker.is_some()
     }))
 }
 
@@ -454,7 +454,7 @@ async fn decide(
             "waiting_approval",
             "delegated",
             "approved",
-            "Codex delegation approved",
+            "Coding task approved",
             None,
         )
         .await
@@ -465,7 +465,7 @@ async fn decide(
             "waiting_approval",
             "cancelled",
             "cancelled",
-            "Codex delegation declined",
+            "Coding task declined",
             None,
         )
         .await

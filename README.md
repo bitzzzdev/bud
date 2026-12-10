@@ -67,16 +67,16 @@ For GUI testing of copied or staged apps, install `xvfb`, `xauth`, and the requi
 ## Setup scripts
 
 From a BUD checkout or extracted source archive, run `./setup-vps.sh` on the
-Linux VPS as the user who will run BUD. Install Docker with Compose, tmux,
-OpenSSL, curl, Python 3, and the standard Linux tar and checksum tools first.
+Linux VPS or local Linux machine as the user who will run BUD. Install PostgreSQL
+server tools, tmux, OpenSSL, curl, Python 3, and the standard Linux tar and
+checksum tools first. Install Bubblewrap for the built-in coding worker.
 If a matching GitHub Release asset is available, the script uses GitHub CLI
 authentication or HTTPS and verifies the SHA-256 before installing. Otherwise
 it builds the requested tag or checkout with stable Rust and Cargo. Set
 `BUD_VERSION=v0.2.0` to pin a tag and `BUD_HOME` to select the private
 installation directory. The first run prompts for your email and password.
 It preserves configuration and generated encryption credentials on reruns.
-The web and worker processes run under tmux. The PostgreSQL container uses a
-persistent volume. Use the systemd deployment above for startup after reboot.
+The web and worker processes run under tmux. PostgreSQL stores its database under the private installation directory. Use the systemd deployment above for startup after reboot.
 
 Run `./setup-client.sh` on the laptop or in Termux. It installs the Python
 SSH connector for your user and starts its connection page at
@@ -84,3 +84,44 @@ SSH connector for your user and starts its connection page at
 The client requires Python 3 and OpenSSH. Set `BUD_REF` to pin the remote script
 ref when running the installer outside a checkout. Verify the VPS host key
 in OpenSSH before connecting.
+
+## Built-in BUD coding agent
+
+Docker is optional. New runs of `setup-vps.sh` start an ordinary PostgreSQL
+server as your unprivileged user via a private Unix socket. Install
+PostgreSQL server tools, tmux, Python 3, curl, OpenSSL, and Bubblewrap using
+your distribution packages. Use `BUD_PG_BIN` if PostgreSQL's executables
+are outside the system path. Set `BUD_DATABASE_URL` on the first install
+to use an existing PostgreSQL database instead. Existing Docker-backed
+installations retain their database until you explicitly migrate it.
+The installer uses a compatible release when available. If the latest
+release predates the native worker, an unpinned install builds the current checkout.
+
+For local coding, run BUD on your Linux laptop and visit
+`http://127.0.0.1:3210`. On a VPS, use the same interface over the client
+SSH tunnel. From either device, you can also run:
+
+```bash
+python3 tools/bud-task.py --email you@example.com --provider kilo \
+  --model YOUR_TOOL_CAPABLE_MODEL --project my-project \
+  "Fix the failing parser test and explain the change"
+```
+
+Enable `[native]` in `desk.toml` and select a project under
+`project_root`. The installer enables it on a new configuration when
+Bubblewrap is available. Existing installs can add the block from
+`desk.example.toml` and restart. With a project selected, BUD asks you to
+approve the task, then uses the selected model directly to browse, read,
+create and edit regular text files, run checks, and report progress.
+It writes into that project's working tree. Use a Git branch or worktree
+when you want a separate set of edits.
+
+The command tool executes exact registered checks without a shell, in a
+network-isolated Bubblewrap process with the project mounted read-only. Check
+outputs can go under its temporary directory. Use `[native.checks]` to register an
+installed build or test tool such as Fizz with fixed arguments. Keep
+credentials and deployment configuration outside the project tree.
+A rejected command never runs. BUD receives the reason as a tool result
+and can revise its next action. BUD can work on its source in an approved
+project through the same process. Deploying those changes is a separate
+operator action.

@@ -1,4 +1,4 @@
-use crate::{App, artifact::Artifact, config::Codex, db, provider, settings};
+use crate::{App, artifact::Artifact, config::Codex, db, native, provider, settings};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{process::Stdio, sync::Arc, time::Duration};
@@ -11,6 +11,7 @@ use tokio::{
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Adapter {
+    Bud,
     Codex,
     Openai,
 }
@@ -115,6 +116,25 @@ fn bounded(value: &str, limit: usize) -> String {
 
 async fn plan(app: &App, run: &Run) -> Result<(), String> {
     let id = &run.id;
+    if app.config.native.is_some() && !run.project.is_empty() && run.artifact.is_none() {
+        app.config
+            .project(&run.project)?
+            .ok_or("Project unavailable")?;
+        let task = Task {
+            worker: Adapter::Bud,
+            instruction: run.prompt.clone(),
+        };
+        return change(
+            app,
+            id,
+            "planning",
+            "waiting_approval",
+            "delegation",
+            "BUD is ready to edit the selected project and run isolated development checks.",
+            Some(json!(task)),
+        )
+        .await;
+    }
     let selected = settings::resolve(app, &run.provider).await?;
     let api_worker = settings::worker(app).await?;
     let mut body = json!({"model":run.model,"stream":false,"messages":[
@@ -199,7 +219,29 @@ async fn plan(app: &App, run: &Run) -> Result<(), String> {
 async fn delegate(app: &App, run: &Run, task: Option<Value>) -> Result<(), String> {
     let task: Task = serde_json::from_value(task.ok_or("Delegation has no persisted task")?)
         .map_err(|_| "Stored task is invalid")?;
+    if matches!(task.worker, Adapter::Bud) {
+        let answer = native::run(
+            app,
+            &run.id,
+            &run.project,
+            &run.provider,
+            &run.model,
+            &task.instruction,
+        )
+        .await?;
+        return change(
+            app,
+            &run.id,
+            "working",
+            "completed",
+            "answer",
+            &answer,
+            None,
+        )
+        .await;
+    }
     let result = match task.worker {
+        Adapter::Bud => unreachable!(),
         Adapter::Codex => {
             let config = app
                 .config

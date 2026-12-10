@@ -12,6 +12,7 @@ pub struct Config {
     pub providers: Vec<Provider>,
     pub openai_worker: Option<ApiWorker>,
     pub codex: Option<Codex>,
+    pub native: Option<Native>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -41,6 +42,14 @@ pub struct Codex {
     pub path: String,
     #[serde(default)]
     pub desktop: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Native {
+    pub bubblewrap: PathBuf,
+    #[serde(default)]
+    pub checks: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 impl Config {
@@ -84,6 +93,19 @@ impl Config {
                 .all(|p| p.is_absolute())
         {
             return Err("Codex paths must be absolute".into());
+        }
+        if let Some(native) = &config.native
+            && (!native.bubblewrap.is_absolute()
+                || native.checks.iter().any(|(name, args)| {
+                    name.is_empty()
+                        || name.len() > 80
+                        || args.is_empty()
+                        || !args[0].starts_with("/usr/")
+                }))
+        {
+            return Err(
+                "Native checks need a name and an absolute executable path under /usr".into(),
+            );
         }
         Ok(config)
     }

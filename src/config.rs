@@ -1,5 +1,19 @@
 use serde::Deserialize;
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Component, Path, PathBuf},
+};
+
+pub const KILO_LEGACY_BASE: &str = "https://api.kilo.ai/api/openrouter";
+pub const KILO_GATEWAY_BASE: &str = "https://ai-gateway.kilo.ai/api/v1";
+
+pub fn provider_base<'a>(id: &str, base: &'a str) -> &'a str {
+    if id == "kilo" && base.trim_end_matches('/') == KILO_LEGACY_BASE {
+        KILO_GATEWAY_BASE
+    } else {
+        base
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,7 +70,7 @@ pub struct Native {
 impl Config {
     pub fn load() -> Result<Self, Box<dyn std::error::Error>> {
         let file = std::env::var("DESK_CONFIG").unwrap_or_else(|_| "desk.toml".into());
-        let config: Self = toml::from_str(&std::fs::read_to_string(file)?)?;
+        let mut config: Self = toml::from_str(&std::fs::read_to_string(file)?)?;
         let origin = reqwest::Url::parse(&config.origin)?;
         let local = config.local();
         if origin.origin().ascii_serialization() != config.origin
@@ -81,7 +95,8 @@ impl Config {
             return Err("Invalid origin, loopback bind, workspace root, owner or providers".into());
         }
         let mut ids = HashSet::new();
-        for provider in &config.providers {
+        for provider in &mut config.providers {
+            provider.base = provider_base(&provider.id, &provider.base).to_owned();
             if provider.id.is_empty() || !ids.insert(&provider.id) {
                 return Err("Provider IDs must be nonempty and unique".into());
             }
@@ -116,31 +131,108 @@ impl Config {
     }
 
     pub fn project(&self, selection: &str) -> Result<Option<PathBuf>, &'static str> {
-        use std::path::{Component, Path};
         if selection.is_empty() {
             return Ok(None);
         }
+        let path = Path::new(selection);
         if selection.len() > 512
-            || Path::new(selection)
+            || selection.chars().any(char::is_control)
+            || path
                 .components()
-                .any(|part| !matches!(part, Component::Normal(_)))
+                .any(|part| matches!(part, Component::ParentDir))
         {
-            return Err("Enter a project directory relative to the approved project root");
+            return Err("Enter a project path without parent traversal");
         }
-        let root = self
-            .project_root
-            .as_ref()
-            .ok_or("VPS project access is disabled")?
+        let root;
+        let (candidate, relative_root) = if path.is_absolute() {
+            (path.to_owned(), None)
+        } else if let Some(path) = selection.strip_prefix("~/") {
+            let home =
+                std::env::var_os("HOME").ok_or("The VPS home directory is not configured")?;
+            (PathBuf::from(home).join(path.trim_start_matches('/')), None)
+        } else {
+            root = self
+                .project_root
+                .as_ref()
+                .ok_or("Enter an absolute VPS project path")?
+                .canonicalize()
+                .map_err(|_| "Configured project root is unavailable")?;
+            (root.join(path), Some(&root))
+        };
+        let directory = candidate
             .canonicalize()
-            .map_err(|_| "Project root unavailable")?;
-        let directory = root
-            .join(selection)
-            .canonicalize()
-            .map_err(|_| "Project directory unavailable")?;
-        if directory == root || !directory.starts_with(&root) || !directory.is_dir() {
-            return Err("Project must be a directory under the approved root");
+            .map_err(|_| "Project directory is unavailable to BUD on the VPS")?;
+        if !directory.is_dir() {
+            return Err("Enter a project directory, not a file");
         }
+        if let Some(root) = relative_root
+            && (directory == *root || !directory.starts_with(root))
+        {
+            return Err(
+                "Relative paths must stay inside the configured project root. Use an absolute path for another project.",
+            );
+        }
+        if directory
+            .to_str()
+            .is_none_or(|path| path.len() > 512 || path.chars().any(char::is_control))
+        {
+            return Err("The resolved project path must be valid UTF-8 and at most 512 bytes");
+        }
+        self.check_project_boundary(&directory)?;
         Ok(Some(directory))
+    }
+
+    pub fn approved_project(&self, selection: &str) -> Result<Option<PathBuf>, &'static str> {
+        let directory = self.project(selection)?;
+        // New runs save the canonical path shown on the approval screen.
+        if Path::new(selection).is_absolute() && directory.as_deref() != Some(Path::new(selection))
+        {
+            return Err(
+                "The approved project path changed. Create a new run to approve its new location.",
+            );
+        }
+        Ok(directory)
+    }
+
+    fn check_project_boundary(&self, directory: &Path) -> Result<(), &'static str> {
+        let system = [
+            "/boot", "/dev", "/etc", "/proc", "/root", "/run", "/sys", "/usr",
+        ];
+        let overlaps = |path: &Path| directory.starts_with(path) || path.starts_with(directory);
+        if system.iter().any(|path| overlaps(Path::new(path)))
+            || matches!(directory.to_str(), Some("/home" | "/var"))
+            || directory.components().any(|part| {
+                matches!(part, Component::Normal(name)
+                if name == ".ssh" || name == ".gnupg" || name == ".aws" || name == ".kube")
+            })
+        {
+            return Err("Choose a project folder outside system and credential directories");
+        }
+        if std::env::var_os("HOME")
+            .and_then(|home| PathBuf::from(home).canonicalize().ok())
+            .is_some_and(|home| home.starts_with(directory))
+        {
+            return Err("Choose a project folder inside the home directory");
+        }
+        let workspace = self
+            .workspace_root
+            .canonicalize()
+            .unwrap_or_else(|_| self.workspace_root.clone());
+        if overlaps(&workspace) {
+            return Err("Choose a project folder separate from BUD's run workspaces");
+        }
+        let config =
+            PathBuf::from(std::env::var_os("DESK_CONFIG").unwrap_or_else(|| "desk.toml".into()));
+        if let Ok(config) = config.canonicalize()
+            && let Some(parent) = config.parent()
+            && (overlaps(&config)
+                || ["runtime.env", "pgdata", "pgsocket"]
+                    .iter()
+                    .any(|name| overlaps(&parent.join(name))))
+        {
+            return Err("Choose a project folder separate from BUD's configuration and database");
+        }
+        Ok(())
     }
 
     pub fn local(&self) -> bool {
@@ -166,5 +258,24 @@ impl Provider {
         }
         url.set_path(&format!("{}/{}", url.path().trim_end_matches('/'), suffix));
         Ok(url)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_only_the_builtin_legacy_kilo_url() {
+        assert_eq!(provider_base("kilo", KILO_LEGACY_BASE), KILO_GATEWAY_BASE);
+        assert_eq!(
+            provider_base("kilo", &format!("{KILO_LEGACY_BASE}/")),
+            KILO_GATEWAY_BASE
+        );
+        assert_eq!(provider_base("other", KILO_LEGACY_BASE), KILO_LEGACY_BASE);
+        assert_eq!(
+            provider_base("kilo", "https://custom.example/v1"),
+            "https://custom.example/v1"
+        );
     }
 }

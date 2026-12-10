@@ -1,4 +1,7 @@
-use crate::{App, config::Provider};
+use crate::{
+    App,
+    config::{KILO_GATEWAY_BASE, KILO_LEGACY_BASE, Provider, provider_base},
+};
 use aes_gcm::{
     Aes256Gcm, KeyInit,
     aead::{Aead, AeadCore, OsRng, Payload},
@@ -20,6 +23,17 @@ fn cipher() -> Result<Aes256Gcm, String> {
         .map_err(|_| "BUD_SETTINGS_KEY must contain 64 hexadecimal characters".into())
 }
 
+pub async fn migrate_kilo_gateway(
+    db: &tokio_postgres::Client,
+) -> Result<(), tokio_postgres::Error> {
+    db.execute(
+        "UPDATE provider_settings SET base=$1 WHERE id='kilo' AND rtrim(base,'/')=$2",
+        &[&KILO_GATEWAY_BASE, &KILO_LEGACY_BASE],
+    )
+    .await?;
+    Ok(())
+}
+
 pub async fn resolve(app: &App, id: &str) -> Result<Provider, String> {
     let mut provider = app.config.provider(id).ok_or("Unknown provider")?.clone();
     if let Some(row) = app
@@ -31,7 +45,8 @@ pub async fn resolve(app: &App, id: &str) -> Result<Provider, String> {
         .await
         .map_err(|_| "Could not read provider settings")?
     {
-        let base: String = row.get(0);
+        let stored_base: String = row.get(0);
+        let base = provider_base(id, &stored_base).to_owned();
         let saved: Option<String> = row.get(1);
         if base != provider.base {
             provider.key_env = None;
@@ -65,7 +80,7 @@ pub async fn resolve(app: &App, id: &str) -> Result<Provider, String> {
 
 pub async fn save(app: &App, id: &str, update: ProviderUpdate) -> Result<(), String> {
     let mut provider = app.config.provider(id).ok_or("Unknown provider")?.clone();
-    provider.base = update.base.trim().trim_end_matches('/').to_owned();
+    provider.base = provider_base(id, update.base.trim().trim_end_matches('/')).to_owned();
     provider.endpoint("models")?;
     let encrypted = match update.api_key.as_deref().map(str::trim) {
         None => None,

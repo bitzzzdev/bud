@@ -133,7 +133,7 @@ async fn plan(app: &App, run: &Run) -> Result<(), String> {
     let id = &run.id;
     if app.config.native.is_some() && !run.project.is_empty() && run.artifact.is_none() {
         app.config
-            .project(&run.project)?
+            .approved_project(&run.project)?
             .ok_or("Project unavailable")?;
         let task = Task {
             worker: Adapter::Bud,
@@ -349,7 +349,7 @@ impl Drop for ProcessGroup {
 
 async fn codex(app: &App, run: &Run, codex: &Codex, instruction: &str) -> Result<String, String> {
     let workspace = app.config.workspace_root.join(&run.id);
-    let project = app.config.project(&run.project)?;
+    let project = app.config.approved_project(&run.project)?;
     let instruction = match &project {
         Some(_) => format!("The approved VPS project is available read-only at /project. Copy the files you need to /workspace for edits and tests.
 

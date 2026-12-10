@@ -58,7 +58,7 @@ pub async fn run(
     }
     let root = app
         .config
-        .project(project)?
+        .approved_project(project)?
         .ok_or("Select a project to use BUD coding tools")?;
     let provider = settings::resolve(app, provider_id).await?;
     if command_review::enabled(app)

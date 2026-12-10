@@ -74,6 +74,7 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
         return Err("Use hash-password to generate an Argon2id hash".into());
     }
     app.db.batch_execute(include_str!("schema.sql")).await?;
+    settings::migrate_kilo_gateway(&app.db).await?;
     let state = Web {
         app,
         password_hash: password.into(),
@@ -411,10 +412,15 @@ async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
             "Choose a provider and model and enter a prompt within the size limit",
         ));
     }
-    web.app
+    let project = web
+        .app
         .config
         .project(input.project.trim())
         .map_err(invalid)?;
+    let project = project
+        .as_deref()
+        .and_then(std::path::Path::to_str)
+        .unwrap_or("");
     if let Some(artifact) = &input.artifact {
         artifact.validate().map_err(invalid)?;
     }
@@ -424,7 +430,7 @@ async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
     web.app.db.execute(
         "WITH added AS (INSERT INTO runs (id,status,provider,model,prompt,project,artifact,room) VALUES ($1,'queued',$2,$3,$4,$5,$6,$7) RETURNING id)
          INSERT INTO events (run_id,kind,body) SELECT id,'queued','Run queued on the VPS' FROM added",
-        &[&id,&input.provider,&model,&prompt,&input.project.trim(),&artifact,&input.room.trim()]
+        &[&id,&input.provider,&model,&prompt,&project,&artifact,&input.room.trim()]
     ).await.map_err(unavailable)?;
     Ok(Json(json!({"id":id})))
 }
@@ -624,7 +630,7 @@ async fn get_settings(State(web): State<Web>) -> Api {
         .map_err(|e| error(StatusCode::SERVICE_UNAVAILABLE, &e))?;
     Ok(Json(
         json!({"providers":providers,"provider":provider,"model":model,"worker":worker,
-        "origin":app.config.origin,"projects":app.config.project_root.is_some(),
+        "origin":app.config.origin,"projects":app.config.native.is_some() || app.config.codex.is_some() || app.config.project_root.is_some(),
         "can_save_keys":std::env::var_os("BUD_SETTINGS_KEY").is_some()}),
     ))
 }

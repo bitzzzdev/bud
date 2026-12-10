@@ -58,9 +58,9 @@ Run the BUD API and worker on the VPS with the sample loopback origin and bind. 
 
 ## Configure providers, models, and VPS projects
 
-Generate a 32-byte key with `openssl rand -hex 32` and set the same `BUD_SETTINGS_KEY` in the web and worker environments before storing API keys. Keep this key with your private deployment configuration and back it up separately from PostgreSQL. In BUD's **Settings**, configure API endpoints, enter or clear provider keys, and save commander and text-worker models. Saved API keys are encrypted in PostgreSQL and the settings response exposes only their presence. Existing environment keys remain available until overridden or cleared. Listener, owner authentication, database connection, permitted project root and executable paths remain VPS operator settings.
+Generate a 32-byte key with `openssl rand -hex 32` and set the same `BUD_SETTINGS_KEY` in the web and worker environments before storing API keys. Keep this key with your private deployment configuration and back it up separately from PostgreSQL. In BUD's **Settings**, configure API endpoints, enter or clear provider keys, and save commander and text-worker models. Saved API keys are encrypted in PostgreSQL and the settings response exposes only their presence. Existing environment keys remain available until overridden or cleared. Listener, owner authentication, database connection, optional base directory for relative project paths and executable paths remain VPS operator settings.
 
-Set `project_root` to a dedicated VPS directory for projects. Add a named project such as `ATY`, then enter that relative path when submitting a BUD run. The approved Codex worker mounts it read-only at `/project` and can build or test copies in `/workspace`. Keep credentials outside these source trees. The workspace can start with a verified artifact staged inside the named project. For this repository, download the exact GitHub Actions artifact using `gh run download` and check `sha256sum -c bud.sha256` before staging it. Installing a system-wide binary remains an operator action.
+Enter an absolute VPS project path such as `/home/dev/ATY` in the run form. BUD shows the resolved path for approval. If you set `project_root`, relative paths such as `ATY` are resolved inside it. The BUD service account needs access to the project folder. The approved Codex worker mounts it read-only at `/project` and can build or test copies in `/workspace`. Keep credentials outside these source trees. The workspace can start with a verified artifact staged inside the named project. For this repository, download the exact GitHub Actions artifact using `gh run download` and check `sha256sum -c bud.sha256` before staging it. Installing a system-wide binary remains an operator action.
 
 For GUI testing of copied or staged apps, install `xvfb`, `xauth`, and the required browser or desktop test tools on the VPS and enable `desktop = true` in the Codex configuration. BUD starts each Codex run with a separate virtual display, where the worker can run suitable UI test tools for clicking and dragging. GPU-dependent apps or tools requiring network access need a separately configured test environment. The timeline shows the command, captured output and any progress messages the worker emits.
 
@@ -74,7 +74,7 @@ The script downloads the matching GitHub Release binary and verifies its
 SHA-256 before installing. For a private repository, sign in with `gh auth login`
 on the VPS. If a compatible asset is unavailable, the installer exits. Set
 `BUD_BUILD_FROM_SOURCE=1` to allow a source build with stable Rust and Cargo.
-Set `BUD_VERSION=v0.4.0` to pin a tag and `BUD_HOME` to select the private
+Set `BUD_VERSION=v0.4.1` to pin a tag and `BUD_HOME` to select the private
 installation directory. The first run prompts for your email and password.
 It preserves configuration and generated encryption credentials on reruns.
 The web and worker processes run under tmux. PostgreSQL stores its database under the private installation directory. Use the systemd deployment above for startup after reboot.
@@ -108,8 +108,7 @@ python3 tools/bud-task.py --email you@example.com --provider kilo \
   "Fix the failing parser test and explain the change"
 ```
 
-Enable `[native]` in `desk.toml` and select a project under
-`project_root`. The installer enables it on a new configuration when
+Enable `[native]` in `desk.toml` and enter the project path. The installer enables it on a new configuration when
 Bubblewrap is available. Existing installs can add the block from
 `desk.example.toml` and restart. With a project selected, BUD asks you to
 approve the task, then uses the selected model directly to browse, read,

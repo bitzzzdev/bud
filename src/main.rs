@@ -1,4 +1,5 @@
 mod artifact;
+mod command_review;
 mod config;
 mod db;
 mod native;

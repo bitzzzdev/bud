@@ -72,3 +72,7 @@ body{display:block}
 #project-field{grid-column:1/-1;margin:0;max-width:360px}
 #show-settings{margin-right:8px}
 #artifact-fields{grid-column:1/-1;max-width:500px;font-size:13px}#artifact-fields label{margin-top:8px}
+
+.review-banner{margin:0 0 16px;padding:12px;border:1px solid var(--line);font-size:13px}
+.review-banner button,.review-banner details,.review-banner details p{margin-top:8px}
+.review-banner p{line-height:1.5}

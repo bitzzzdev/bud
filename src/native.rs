@@ -1,4 +1,4 @@
-use crate::{App, config::Native, db, provider, settings};
+use crate::{App, command_review, config::Native, db, provider, settings};
 use cap_std::{
     ambient_authority,
     fs::{Dir, OpenOptions},
@@ -48,6 +48,18 @@ pub async fn run(
         .project(project)?
         .ok_or("Select a project to use BUD coding tools")?;
     let provider = settings::resolve(app, provider_id).await?;
+    if command_review::enabled(app)
+        .await
+        .map_err(|_| "Could not read safety reviewer setting")?
+    {
+        event(
+            app,
+            id,
+            "progress",
+            "Background command safety reviewer is on.",
+        )
+        .await?;
+    }
     let checks = commands(native);
     let names = checks
         .keys()
@@ -104,7 +116,13 @@ pub async fn run(
         };
         let result = match action {
             Some(Action::Run { command }) => {
-                if let Some(argv) = checks.get(&command) {
+                let argv = checks.get(&command);
+                if let Err(reason) =
+                    command_review::check(app, &provider, model, &command, argv.map(Vec::as_slice))
+                        .await
+                {
+                    Err(reason)
+                } else if let Some(argv) = argv {
                     event(app, id, "command", &command).await?;
                     let result = run_check(native, &root, argv).await;
                     if let Ok(output) = &result {

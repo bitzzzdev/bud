@@ -125,3 +125,22 @@ A rejected command never runs. BUD receives the reason as a tool result
 and can revise its next action. BUD can work on its source in an approved
 project through the same process. Deploying those changes is a separate
 operator action.
+
+### Command safety reviewer
+
+Built-in BUD project commands always pass the registered-command check, the
+18 seeded command rules, and the saved deny list. Rules cover destructive file
+and disk operations, privileged shells, system configuration, network tools,
+and related host administration. The checks apply to the requested command
+and the resolved registered arguments. Blocking a command sends the reason to
+BUD as a tool result and records it in the run timeline.
+
+The **Command safety** banner shows whether the optional background reviewer
+is on. It starts off. Enable it to ask the selected model to review proposed
+commands that match neither a built-in rule nor a saved block. It receives the
+command and resolved arguments, so command text should exclude credentials.
+A denial is stored in PostgreSQL using a command fingerprint and risk category,
+and still applies after turning the reviewer off. Review failures block
+execution while the reviewer is on. A successful review does not expand the
+registered commands or sandbox permissions. This feature covers the built-in
+BUD coding agent. The optional Codex adapter uses its own sandbox and approval.

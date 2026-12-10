@@ -1,4 +1,4 @@
-use crate::{App, artifact::Artifact, db, provider, settings};
+use crate::{App, artifact::Artifact, command_review, db, provider, settings};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use axum::{
     Json, Router,
@@ -118,6 +118,10 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/runs/{id}/decision", post(decide))
         .route("/api/settings", get(get_settings).post(set_preferences))
         .route("/api/settings/{provider}", post(save_provider))
+        .route(
+            "/api/command-review",
+            get(review_status).post(set_review_status),
+        )
         .with_state(state.clone())
         .layer(middleware::from_fn_with_state(state.clone(), boundary));
     let listener = tokio::net::TcpListener::bind(&state.app.config.bind).await?;
@@ -565,4 +569,34 @@ async fn save_provider(
         .await
         .map_err(|e| invalid(&e))?;
     Ok(Json(json!({"saved":true})))
+}
+
+async fn review_status(State(web): State<Web>) -> Api {
+    let enabled = command_review::enabled(&web.app)
+        .await
+        .map_err(unavailable)?;
+    let row = web.app.db.query_one(
+        "SELECT (SELECT count(*) FROM command_block_rules), (SELECT count(*) FROM command_block_verdicts)", &[]
+    ).await.map_err(unavailable)?;
+    Ok(Json(
+        json!({"enabled":enabled,"rules":row.get::<_,i64>(0),"saved":row.get::<_,i64>(1)}),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetReview {
+    enabled: bool,
+}
+
+async fn set_review_status(State(web): State<Web>, Json(change): Json<SetReview>) -> Api {
+    web.app
+        .db
+        .execute(
+            "UPDATE command_review_settings SET enabled=$1 WHERE singleton",
+            &[&change.enabled],
+        )
+        .await
+        .map_err(unavailable)?;
+    review_status(State(web)).await
 }

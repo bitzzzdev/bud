@@ -1,6 +1,7 @@
 const el = (id) => document.getElementById(id);
 const terminal = new Set(["completed", "cancelled", "failed", "interrupted"]);
 let setup;
+let review;
 let catalog = [];
 let active = null;
 let stream;
@@ -36,6 +37,8 @@ function signedOut() {
 async function signedIn() {
   setup = await api("setup");
   const settings = await api("settings");
+  if (setup.native) await loadReview();
+  el("review-banner").hidden = !setup.native;
   el("login-view").hidden = true;
   el("desk").hidden = false;
   el("provider").replaceChildren(...setup.providers.map(p => new Option(p.name, p.id)));
@@ -48,6 +51,29 @@ async function signedIn() {
   if (id) await viewRun(id);
   else await listRuns();
 }
+
+async function loadReview() {
+  renderReview(await api("command-review"));
+}
+
+function renderReview(status) {
+  review = status;
+  el("review-status").textContent = `Background reviewer ${status.enabled ? "on" : "off"} · ${status.rules} rules · ${status.saved} saved blocks`;
+  el("review-toggle").textContent = status.enabled ? "Disable background reviewer" : "Enable background reviewer";
+}
+
+el("review-toggle").addEventListener("click", async () => {
+  if (!review) return;
+  const button = el("review-toggle");
+  button.disabled = true;
+  try {
+    renderReview(await api("command-review", {enabled: !review.enabled}));
+  } catch (error) {
+    notice(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
 
 el("login").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -194,6 +220,7 @@ async function viewRun(id) {
     const event = JSON.parse(message.data);
     const label = {commander:"BUD · Plan", progress:"Progress", blocked:"Action blocked", answer:"BUD · Result"}[event.kind];
     entry(label || event.kind.replaceAll("_", " "), event.body, event.kind);
+    if (event.kind === "blocked" && setup.native) loadReview().catch(() => {});
     if (stateEvents.has(event.kind)) {
       refreshState(id, generation).catch(error => notice(error.message));
     }

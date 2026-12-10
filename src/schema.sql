@@ -37,3 +37,40 @@ CREATE TABLE IF NOT EXISTS preferences (
 );
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS project text NOT NULL DEFAULT '';
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS artifact jsonb;
+CREATE TABLE IF NOT EXISTS command_review_settings (
+    singleton boolean PRIMARY KEY CHECK (singleton),
+    enabled boolean NOT NULL DEFAULT false
+);
+INSERT INTO command_review_settings (singleton) VALUES (true) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS command_block_rules (
+    id text PRIMARY KEY,
+    pattern text NOT NULL,
+    reason text NOT NULL
+);
+INSERT INTO command_block_rules (id, pattern, reason) VALUES
+('privilege', $$((^|[[:space:];|&])([^[:space:]]*/)?(sudo|su|doas|pkexec)([[:space:]]|$))$$, 'Privilege escalation'),
+('shell', $$((^|[[:space:];|&])([^[:space:]]*/)?(sh|bash|dash|zsh|fish|ksh|ash)([[:space:]]|$))$$, 'General-purpose shell'),
+('shell_syntax', $$[;&|<>`]|\$\($$, 'Shell chaining, redirects or substitution'),
+('delete', $$((^|[[:space:];|&])([^[:space:]]*/)?(rm|rmdir|shred|unlink)([[:space:]]|$))$$, 'File deletion or shredding'),
+('disk', $$((^|[[:space:];|&])([^[:space:]]*/)?(dd|wipefs|blkdiscard|sfdisk|fdisk|parted|sgdisk|mkfs([.][[:alnum:]_-]+)?|mkswap)([[:space:]]|$))$$, 'Disk or filesystem modification'),
+('mount', $$((^|[[:space:];|&])([^[:space:]]*/)?(mount|umount|pivot_root|chroot|losetup|swapon|swapoff)([[:space:]]|$))$$, 'Mount or filesystem boundary changes'),
+('power', $$((^|[[:space:];|&])([^[:space:]]*/)?(shutdown|reboot|halt|poweroff|kexec)([[:space:]]|$))$$, 'Host shutdown or boot changes'),
+('services', $$((^|[[:space:];|&])([^[:space:]]*/)?(systemctl|service|rc-service|update-rc[.]d|loginctl)([[:space:]]|$))$$, 'Host service administration'),
+('signals', $$((^|[[:space:];|&])([^[:space:]]*/)?(kill|pkill|killall)([[:space:]]|$))$$, 'Process termination'),
+('permissions', $$((^|[[:space:];|&])([^[:space:]]*/)?(chmod|chown|chgrp|setfacl|setcap|chattr)([[:space:]]|$))$$, 'Permission or ownership changes'),
+('accounts', $$((^|[[:space:];|&])([^[:space:]]*/)?(useradd|userdel|usermod|groupadd|groupdel|passwd|chpasswd|visudo)([[:space:]]|$))$$, 'System user or credential changes'),
+('network', $$((^|[[:space:];|&])([^[:space:]]*/)?(iptables|ip6tables|nft|ufw|firewall-cmd|ifconfig|route|netplan)([[:space:]]|$))$$, 'Host networking or firewall administration'),
+('kernel', $$((^|[[:space:];|&])([^[:space:]]*/)?(sysctl|modprobe|insmod|rmmod|depmod)([[:space:]]|$))$$, 'Kernel configuration'),
+('packages', $$((^|[[:space:];|&])([^[:space:]]*/)?(apt|apt-get|dpkg|dnf|yum|rpm|pacman|apk|zypper)[[:space:]]+(.*[[:space:]])?(install|remove|purge|upgrade|dist-upgrade|erase|update)([[:space:]]|$))$$, 'System package changes'),
+('container_admin', $$((^|[[:space:];|&])([^[:space:]]*/)?(docker|podman|kubectl|ctr|nerdctl)[[:space:]]+(.*[[:space:]])?(prune|rm|rmi|delete|exec|run|apply|stop|kill|down)([[:space:]]|$))$$, 'Container or cluster administration'),
+('git_destructive', $$((^|[[:space:];|&])([^[:space:]]*/)?git[[:space:]]+(.*[[:space:]])?(reset[[:space:]]+--hard|clean[[:space:]]+[^[:space:]]*-f|push[[:space:]].*--force)([[:space:]]|$))$$, 'Destructive Git operation'),
+('protected_paths', $$/(etc/(shadow|sudoers)|root/|proc/sys/|sys/|dev/(sd|nvme|vd)|var/run/docker[.]sock)$$, 'Protected host path'),
+('remote_shell', $$((^|[[:space:];|&])([^[:space:]]*/)?(ssh|scp|sftp|telnet|nc|ncat|socat)([[:space:]]|$))$$, 'Remote access or network relay')
+ON CONFLICT (id) DO UPDATE SET pattern=EXCLUDED.pattern, reason=EXCLUDED.reason;
+
+CREATE TABLE IF NOT EXISTS command_block_verdicts (
+    fingerprint text PRIMARY KEY,
+    reason text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);

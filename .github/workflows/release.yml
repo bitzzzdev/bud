@@ -1,6 +1,7 @@
 name: BUD release binaries
 on:
   push:
+    branches: [dev]
     tags: ['v*.*.*']
 permissions:
   contents: read
@@ -18,6 +19,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
       - run: cargo build --release --locked
+      - name: Smoke-test release executable
+        run: |
+          printf '%s' 'bud-release-test-password' | target/release/bud hash-password | grep -F '$argon2id$'
       - name: Package release
         env:
           ARCH: ${{ matrix.arch }}
@@ -34,6 +38,7 @@ jobs:
           name: release-${{ matrix.arch }}
           path: dist/
   publish:
+    if: startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-latest
     permissions:

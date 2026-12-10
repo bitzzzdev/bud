@@ -21,6 +21,16 @@
 <div id="desk" hidden>
   <aside class="rail">
     <div class="brand"><span aria-hidden="true">⌘</span><div>BUD<small>Agent console</small></div></div>
+    <section id="review-banner" class="review-banner" hidden aria-label="Command safety">
+      <h2>Command safety</h2>
+      <p id="review-status" role="status"></p>
+      <button id="review-toggle" class="secondary" type="button">Enable background reviewer</button>
+      <details>
+        <summary>How command review works</summary>
+        <p>BUD checks proposed coding commands against built-in rules, saved blocks, and the registered command list before execution. These protections are always active.</p>
+        <p>The optional background reviewer sends unmatched commands and their resolved arguments to the selected model provider. It can block a command, explain the risk to BUD, and save that verdict for future runs. If it fails to respond, the command is blocked.</p>
+      </details>
+    </section>
     <button id="new" class="secondary">New run</button>
     <section>
       <h2>Commander model</h2>

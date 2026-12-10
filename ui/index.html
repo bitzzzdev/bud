@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VPS Agent Desk</title>
+<link rel="stylesheet" href="/app.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<aside class="rail">
+  <div class="brand"><span aria-hidden="true">⌘</span><div>VPS Agent Desk<small>Operations console</small></div></div>
+  <section>
+    <h2>Provider</h2>
+    <label>Provider preset<select id="preset"></select></label>
+    <label>API base URL<input id="base" type="url" spellcheck="false"></label>
+    <label>API key<input id="key" type="password" autocomplete="off" placeholder="Bearer token"></label>
+    <button id="fetch" class="secondary">Fetch models</button>
+    <p id="catalog" role="status">Load the live provider catalog.</p>
+  </section>
+  <section>
+    <h2>Model</h2>
+    <label>Search catalog<input id="search" type="search" placeholder="Model name or ID"></label>
+    <div class="filters">
+      <label><input id="free" type="checkbox" checked> Free</label>
+      <label><input id="tools" type="checkbox"> Tool calling</label>
+    </div>
+    <label>Selected model<select id="model"></select></label>
+  </section>
+  <section>
+    <h2>VPS</h2>
+    <label>SSH profile<select id="host"></select></label>
+    <p id="profile"></p>
+  </section>
+</aside>
+<main>
+  <header class="top">
+    <div><h1>Agent workspace</h1><p id="context"></p></div>
+    <button id="clear" class="secondary">New conversation</button>
+  </header>
+  <div id="thread" role="log" aria-label="Conversation">
+    <div id="empty"><div class="terminal" aria-hidden="true">›_</div><h2>Start a conversation</h2><p>Choose a model to chat, or select a VPS profile to request an operation.</p></div>
+  </div>
+  <div id="approval"></div>
+  <footer>
+    <form id="composer">
+      <label class="sr-only" for="prompt">Message</label>
+      <textarea id="prompt" rows="2" maxlength="12000" placeholder="Ask about your VPS or an agent service…"></textarea>
+      <button id="send" type="submit">Send <span aria-hidden="true">↗</span></button>
+    </form>
+    <p id="status" role="status"></p>
+  </footer>
+</main>
+</body>
+</html>

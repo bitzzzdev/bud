@@ -1,0 +1,6 @@
+/target
+/agent.toml
+.env
+.env.*
+*.pem
+*.key

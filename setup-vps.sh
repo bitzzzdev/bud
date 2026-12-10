@@ -12,6 +12,19 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 case $(uname -m) in
     x86_64|amd64) arch=x86_64 ;;
     aarch64|arm64) arch=aarch64 ;;
+    i686) arch=i686 ;;
+    armv7l|armv8l)
+        if [[ -e /lib/ld-linux-armhf.so.3 ]]; then arch=armv7
+        elif [[ -e /lib/ld-linux.so.3 ]]; then arch=armv5te
+        else arch=; fi ;;
+    armv5tel|armv6l)
+        if [[ -e /lib/ld-linux.so.3 ]]; then arch=armv5te; else arch=; fi ;;
+    ppc|powerpc) arch=powerpc ;;
+    ppc64|powerpc64) arch=powerpc64 ;;
+    ppc64le|ppc64el|powerpc64le) arch=powerpc64le ;;
+    riscv64) arch=riscv64 ;;
+    s390x) arch=s390x ;;
+    sparc64) arch=sparc64 ;;
     *) arch= ;;
 esac
 [[ $version == latest || $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || die 'BUD_VERSION must be latest or a release tag such as v0.2.0.'

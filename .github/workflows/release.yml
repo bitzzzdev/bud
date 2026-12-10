@@ -3,31 +3,112 @@ on:
   push:
     branches: [dev]
     tags: ['v*.*.*']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
+    timeout-minutes: 25
     strategy:
+      fail-fast: false
       matrix:
         include:
           - runner: ubuntu-22.04
             arch: x86_64
+            target: x86_64-unknown-linux-gnu
           - runner: ubuntu-22.04-arm
             arch: aarch64
+            target: aarch64-unknown-linux-gnu
+          - runner: ubuntu-22.04
+            arch: i686
+            target: i686-unknown-linux-gnu
+            cross: i686-linux-gnu
+            sysroot: i386
+            emulator: qemu-i386
+          - runner: ubuntu-22.04
+            arch: armv7
+            target: armv7-unknown-linux-gnueabihf
+            cross: arm-linux-gnueabihf
+            sysroot: armhf
+            emulator: qemu-arm
+          - runner: ubuntu-22.04
+            arch: armv5te
+            target: armv5te-unknown-linux-gnueabi
+            cross: arm-linux-gnueabi
+            sysroot: armel
+            emulator: qemu-arm
+          - runner: ubuntu-22.04
+            arch: powerpc
+            target: powerpc-unknown-linux-gnu
+            cross: powerpc-linux-gnu
+            sysroot: powerpc
+            emulator: qemu-ppc
+          - runner: ubuntu-22.04
+            arch: powerpc64
+            target: powerpc64-unknown-linux-gnu
+            cross: powerpc64-linux-gnu
+            sysroot: ppc64
+            emulator: qemu-ppc64
+          - runner: ubuntu-22.04
+            arch: powerpc64le
+            target: powerpc64le-unknown-linux-gnu
+            cross: powerpc64le-linux-gnu
+            sysroot: ppc64el
+            emulator: qemu-ppc64le
+          - runner: ubuntu-22.04
+            arch: riscv64
+            target: riscv64gc-unknown-linux-gnu
+            cross: riscv64-linux-gnu
+            sysroot: riscv64
+            emulator: qemu-riscv64
+          - runner: ubuntu-22.04
+            arch: s390x
+            target: s390x-unknown-linux-gnu
+            cross: s390x-linux-gnu
+            sysroot: s390x
+            emulator: qemu-s390x
+          - runner: ubuntu-22.04
+            arch: sparc64
+            target: sparc64-unknown-linux-gnu
+            cross: sparc64-linux-gnu
+            sysroot: sparc64
+            emulator: qemu-sparc64
     runs-on: ${{ matrix.runner }}
+    env:
+      RUST_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install stable --profile minimal
-      - run: cargo build --release --locked
-      - name: Smoke-test release executable
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add "$RUST_TARGET" --toolchain stable
+      - name: Install cross compiler and emulator
+        if: matrix.cross
+        env:
+          CROSS: ${{ matrix.cross }}
+          SYSROOT: ${{ matrix.sysroot }}
         run: |
-          printf '%s' 'bud-release-test-password' | target/release/bud hash-password | grep -F '$argon2id$'
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "gcc-$CROSS" "libc6-dev-$SYSROOT-cross" qemu-user
+          target_env=${RUST_TARGET//-/_}
+          printf 'CARGO_TARGET_%s_LINKER=%s-gcc\nCC_%s=%s-gcc\n' "${target_env^^}" "$CROSS" "$target_env" "$CROSS" >> "$GITHUB_ENV"
+      - run: cargo +stable build --release --locked --target "$RUST_TARGET"
+      - name: Smoke-test release executable
+        shell: bash
+        env:
+          CROSS: ${{ matrix.cross }}
+          EMULATOR: ${{ matrix.emulator }}
+        run: |
+          binary="target/$RUST_TARGET/release/bud"
+          file "$binary"
+          runner=()
+          if [[ -n "$EMULATOR" ]]; then runner=("$EMULATOR" -L "/usr/$CROSS"); fi
+          printf '%s' 'bud-release-test-password' | "${runner[@]}" "$binary" hash-password | grep -F '$argon2id$'
       - name: Package release
         env:
           ARCH: ${{ matrix.arch }}
         run: |
           mkdir staging dist
-          install -m 755 target/release/bud staging/bud
+          install -m 755 "target/$RUST_TARGET/release/bud" staging/bud
           cp desk.example.toml staging/
           cp deploy/compose.yaml staging/compose.yaml
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
@@ -41,7 +122,7 @@ jobs:
           name: release-${{ matrix.arch }}
           path: dist/
   publish:
-    if: startsWith(github.ref, 'refs/tags/')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-latest
     permissions:

@@ -1,14 +1,81 @@
 """Loopback UI for an OpenSSH port forward from a laptop or Termux."""
 import html
+import ipaddress
+import os
 import re
 import subprocess
+import sys
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs
 
 HOST = "127.0.0.1:3211"
 ORIGIN = "http://" + HOST
+DESTINATION = Path(__file__).with_name("destination")
 process = None
 current = {"host": "", "user": "", "port": "22", "key": ""}
+
+
+def parse_destination(value):
+    user, separator, host = value.strip().partition("@")
+    if not separator or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}", user):
+        raise ValueError("Enter a destination like dev@192.0.2.10.")
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    if ":" in host:
+        if "%" in host:
+            raise ValueError("Enter an IPv6 address without an interface suffix.")
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            raise ValueError("Enter a valid IPv6 address.") from None
+    elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", host):
+        raise ValueError("Enter a valid IP address or hostname.")
+    return user, host
+
+
+def save_destination(user, host):
+    file = NamedTemporaryFile(mode="w", encoding="utf-8", dir=DESTINATION.parent, delete=False)
+    temporary = Path(file.name)
+    try:
+        with file:
+            file.write(f"{user}@{host}\n")
+        os.replace(temporary, DESTINATION)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def prepare_destination():
+    try:
+        saved = DESTINATION.read_text(encoding="utf-8")
+        current["user"], current["host"] = parse_destination(saved)
+        return
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        print("Could not load the saved SSH destination.", file=sys.stderr)
+
+    if not sys.stdin.isatty():
+        return
+    while True:
+        try:
+            value = input("VPS SSH destination (user@ip, Enter to skip): ")
+        except EOFError:
+            return
+        if not value.strip():
+            return
+        try:
+            user, host = parse_destination(value)
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            continue
+        current.update(user=user, host=host)
+        try:
+            save_destination(user, host)
+        except OSError:
+            print("Could not save the SSH destination. Using it for this session.", file=sys.stderr)
+        return
 
 
 class ConnectionUI(BaseHTTPRequestHandler):
@@ -61,10 +128,8 @@ a{{color:#fff}}
                 raise ValueError()
             proposal = {name: values[name][0].strip() for name in current}
             host, user, port, key = (proposal[name] for name in current)
-            if (not re.fullmatch(r"[A-Za-z0-9:][A-Za-z0-9.:-]{0,252}", host)
-                    or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}", user)
-                    or not re.fullmatch(r"[0-9]{1,5}", port)
-                    or not 1 <= int(port) <= 65535 or "\0" in key):
+            user, host = parse_destination(f"{user}@{host}")
+            if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535 or "\0" in key:
                 raise ValueError()
             stop()
             args = ["ssh", "-F", "/dev/null", "-N", "-T", "-o", "BatchMode=yes", "-o", "ForwardAgent=no",
@@ -73,8 +138,13 @@ a{{color:#fff}}
             if key:
                 args += ["-i", key]
             process = subprocess.Popen([*args, "--", host], stdin=subprocess.DEVNULL)
-            current.update(proposal)
-            self.answer(200, "SSH starting. Check the terminal if BUD cannot be opened.")
+            current.update(proposal, user=user, host=host)
+            message = "SSH starting. Check the terminal if BUD cannot be opened."
+            try:
+                save_destination(user, host)
+            except OSError:
+                message += " Could not save the SSH destination."
+            self.answer(200, message)
         except (ValueError, KeyError, OSError):
             self.answer(400, "Check the VPS address, SSH user, port and local OpenSSH setup.")
 
@@ -93,9 +163,10 @@ def stop():
 
 
 if __name__ == "__main__":
-    print(f"BUD connection settings at {ORIGIN}", flush=True)
+    prepare_destination()
     try:
         with HTTPServer(("127.0.0.1", 3211), ConnectionUI) as server:
+            print(f"BUD connection settings at {ORIGIN}", flush=True)
             server.serve_forever()
     finally:
         stop()

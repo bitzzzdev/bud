@@ -96,6 +96,15 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
             }),
         )
         .route(
+            "/folds.png",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/png")],
+                    include_bytes!("../ui/folds.png").as_slice(),
+                )
+            }),
+        )
+        .route(
             "/app.css",
             get(|| async {
                 (
@@ -434,6 +443,11 @@ async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
     let id = Uuid::new_v4().to_string();
     web.app.db.execute(
         "WITH added AS (INSERT INTO runs (id,status,provider,model,prompt,project,artifact,room) VALUES ($1,'queued',$2,$3,$4,$5,$6,$7) RETURNING id)
+         , remembered AS (
+            INSERT INTO preferences (singleton,provider,model)
+            SELECT true,$2,$3 FROM added
+            ON CONFLICT (singleton) DO UPDATE SET provider=EXCLUDED.provider,model=EXCLUDED.model
+         )
          INSERT INTO events (run_id,kind,body) SELECT id,'queued','Run queued on the VPS' FROM added",
         &[&id,&input.provider,&model,&prompt,&project,&artifact,&input.room.trim()]
     ).await.map_err(unavailable)?;

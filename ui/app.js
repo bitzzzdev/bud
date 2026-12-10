@@ -51,8 +51,7 @@ async function signedIn() {
   el("login-view").hidden = true;
   el("desk").hidden = false;
   el("provider").replaceChildren(...setup.providers.map(p => new Option(p.name, p.id)));
-  if (settings.provider) el("provider").value = settings.provider;
-  el("model-settings").open = !settings.model;
+  if (setup.providers.some(provider => provider.id === settings.provider)) el("provider").value = settings.provider;
   el("project-field").hidden = !settings.projects;
   el("free").checked = el("provider").value === "kilo" && !settings.model;
   newRun(false);
@@ -117,7 +116,7 @@ async function loadModels(preferred) {
   el("fetch").disabled = true;
   el("provider").disabled = true;
   catalog = [];
-  renderModels();
+  renderModels(priorModel);
   el("catalog").textContent = "Fetching models…";
   try {
     catalog = (await api("models/" + encodeURIComponent(id))).models;
@@ -139,17 +138,29 @@ function renderModels(previous = el("model").value) {
     const label = [m.id, m.free ? "Free" : "", m.tools ? "Tools" : ""].filter(Boolean).join(" · ");
     el("model").add(new Option(label, m.id));
   }
-  if (matches.some(m => m.id === previous)) el("model").value = previous;
+  if (previous && !matches.some(m => m.id === previous)) {
+    el("model").add(new Option(previous + " (selected)", previous));
+  }
+  if (previous) el("model").value = previous;
   el("catalog").textContent = matches.length + " of " + catalog.length + " models";
   updateComposer();
 }
 
 el("provider").addEventListener("change", () => {
   el("free").checked = el("provider").value === "kilo";
-  loadModels();
+  loadModels("");
 });
 el("fetch").addEventListener("click", loadModels);
-el("model").addEventListener("change", updateComposer);
+el("model").addEventListener("change", () => {
+  updateComposer();
+  if (el("model").value) el("model-settings").close();
+});
+for (const button of el("starters").querySelectorAll("button")) {
+  button.addEventListener("click", () => {
+    el("prompt").value = button.dataset.prompt;
+    el("prompt").focus();
+  });
+}
 for (const control of ["search", "free", "tools"]) {
   el(control).addEventListener("input", () => renderModels());
 }
@@ -172,7 +183,9 @@ async function listRuns() {
   const buttons = runs.map((run) => {
     const button = document.createElement("button");
     button.className = "secondary run-item";
-    button.textContent = run.prompt;
+    const title = document.createElement("span");
+    title.textContent = run.prompt;
+    button.append(title);
     button.title = run.prompt;
     button.setAttribute("aria-current", String(run.id === active));
     const status = document.createElement("small");
@@ -190,8 +203,7 @@ function sidebar(open) {
 }
 el("sidebar-toggle").addEventListener("click", () => sidebar(!el("desk").classList.contains("sidebar-open")));
 el("pick-model").addEventListener("click", () => {
-  sidebar(true);
-  el("model-settings").open = true;
+  el("model-settings").showModal();
   el("model").focus();
 });
 
@@ -253,6 +265,7 @@ async function viewRun(id) {
   el("desk").classList.remove("new-chat");
   sidebar(false);
   el("welcome").hidden = true;
+  el("starters").hidden = true;
   el("run-options").hidden = true;
   for (const field of el("run-options").querySelectorAll("input")) field.disabled = true;
   el("pick-model").hidden = true;
@@ -317,6 +330,7 @@ function newRun(clearUrl = true) {
   el("title").textContent = "New chat";
   el("context").textContent = "";
   el("welcome").hidden = false;
+  el("starters").hidden = false;
   el("pick-model").hidden = false;
   el("run-options").hidden = false;
   for (const field of el("run-options").querySelectorAll("input")) field.disabled = false;

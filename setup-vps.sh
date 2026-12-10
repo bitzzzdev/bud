@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 repo=bitzzzdev/bud
 version=${BUD_VERSION:-latest}
-minimum_latest=0.4.3
+minimum_latest=0.4.4
 build_from_source=${BUD_BUILD_FROM_SOURCE:-0}
 root=${BUD_HOME:-"$HOME/.local/share/bud"}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)

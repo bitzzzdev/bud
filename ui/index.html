@@ -22,13 +22,9 @@
 </div>
 <div id="desk" hidden>
   <aside id="sidebar" class="rail" aria-label="BUD navigation">
-    <div class="wordmark"><span aria-hidden="true">⌘</span> BUD</div>
+    <div class="wordmark"><span class="brand-mark" aria-hidden="true">B</span> BUD</div>
     <nav aria-label="Workspace configuration">
       <button id="new" class="secondary"><span aria-hidden="true">＋</span> New chat</button>
-      <button id="show-skills" class="secondary">Skills &amp; rooms</button>
-      <button id="show-agents" class="secondary">Sub-agents</button>
-      <button id="show-terminal" class="secondary">Terminal</button>
-      <button id="show-settings" class="secondary">Settings</button>
     </nav>
     <section id="review-banner" class="review-banner" hidden aria-label="Command safety">
       <h2>Command safety</h2>
@@ -40,23 +36,17 @@
         <p>The optional background reviewer sends unmatched commands and their resolved arguments to the selected model provider. It can block a command, explain the risk to BUD, and save that verdict for future runs. If it fails to respond, the command is blocked.</p>
       </details>
     </section>
-    <details class="model-settings" id="model-settings">
-      <summary>Model</summary>
-      <label>Provider<select id="provider"></select></label>
-      <button id="fetch" class="secondary">Fetch models</button>
-      <p id="catalog" role="status"></p>
-      <label>Search models<input id="search" type="search" placeholder="Model name or ID"></label>
-      <div class="filters">
-        <label><input id="free" type="checkbox"> Free</label>
-        <label><input id="tools" type="checkbox"> Tool calling</label>
-      </div>
-      <label>Model<select id="model"></select></label>
-    </details>
     <section aria-label="Recent runs">
-      <div class="section-header"><h2>Recent runs</h2><button id="refresh" class="secondary">Refresh</button></div>
+      <div class="section-header"><h2>Recent runs</h2><button id="refresh" class="secondary" aria-label="Refresh runs" title="Refresh runs">↻</button></div>
       <div id="runs"></div>
     </section>
-    <button id="logout" class="secondary">Sign out</button>
+    <nav class="sidebar-tools" aria-label="Workspace tools">
+      <button id="show-skills" class="secondary">Skills &amp; rooms</button>
+      <button id="show-agents" class="secondary">Sub-agents</button>
+      <button id="show-terminal" class="secondary">Terminal</button>
+      <button id="show-settings" class="secondary">Settings</button>
+      <button id="logout" class="secondary">Sign out</button>
+    </nav>
   </aside>
   <main>
     <header class="top">
@@ -82,29 +72,49 @@
       <form id="composer">
         <label class="sr-only" for="prompt">Message BUD</label>
         <textarea id="prompt" rows="2" maxlength="12000" placeholder="Message BUD…" required></textarea>
-        <details id="run-options">
-          <summary>Project &amp; attachments</summary>
-          <div class="composer-options">
-            <label>Room<input id="run-room" list="known-rooms" maxlength="80" placeholder="General"></label>
-            <datalist id="known-rooms"></datalist>
-            <label id="project-field" hidden>VPS project path<input id="project" maxlength="512" placeholder="/home/dev/my-app"></label>
-          </div>
-          <details id="artifact-fields">
-            <summary>Attach a GitHub Release binary</summary>
-            <label>Release download URL<input id="artifact-url" type="url"></label>
-            <label>Expected SHA-256<input id="artifact-sha" pattern="[a-fA-F0-9]{64}"></label>
-          </details>
-        </details>
         <div class="composer-actions">
+          <details id="run-options">
+            <summary>Project &amp; attachments</summary>
+            <div class="project-popover">
+              <div class="composer-options">
+                <label>Room<input id="run-room" list="known-rooms" maxlength="80" placeholder="General"></label>
+                <datalist id="known-rooms"></datalist>
+                <label id="project-field" hidden>VPS project path<input id="project" maxlength="512" placeholder="/home/dev/my-app"></label>
+              </div>
+              <details id="artifact-fields">
+                <summary>Attach a GitHub Release binary</summary>
+                <label>Release download URL<input id="artifact-url" type="url"></label>
+                <label>Expected SHA-256<input id="artifact-sha" pattern="[a-fA-F0-9]{64}"></label>
+              </details>
+            </div>
+          </details>
           <button id="pick-model" class="secondary" type="button">Select model</button>
           <div id="run-working" role="status" hidden><span class="spinner" aria-hidden="true"></span><span id="work-label"></span></div>
           <button id="send" type="submit" aria-label="Send message">↑</button>
         </div>
       </form>
+      <div id="starters" aria-label="Start with a prompt" hidden>
+        <button type="button" data-prompt="Review this project and explain what it does.">Review a project</button>
+        <button type="button" data-prompt="Help me diagnose this build failure: ">Debug a build</button>
+        <button type="button" data-prompt="Run the project’s available checks and report the results.">Run checks</button>
+      </div>
       <p id="status" role="status"></p>
     </footer>
   </main>
 </div>
+<dialog id="model-settings" class="workspace-dialog" aria-labelledby="model-picker-title">
+  <header><h2 id="model-picker-title">Choose a model</h2><button type="button" class="secondary" data-close="model-settings">Close</button></header>
+  <label>Provider<select id="provider"></select></label>
+  <button id="fetch" class="secondary">Fetch models</button>
+  <p id="catalog" role="status"></p>
+  <label>Search models<input id="search" type="search" placeholder="Model name or ID"></label>
+  <div class="filters">
+    <label><input id="free" type="checkbox"> Free</label>
+    <label><input id="tools" type="checkbox"> Tool calling</label>
+  </div>
+  <label>Model<select id="model"></select></label>
+</dialog>
+
 <dialog id="settings">
   <header class="section-header"><h2>Settings</h2><button id="close-settings" class="secondary">Close</button></header>
   <p id="settings-origin"></p>

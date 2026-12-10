@@ -144,3 +144,11 @@ and still applies after turning the reviewer off. Review failures block
 execution while the reviewer is on. A successful review does not expand the
 registered commands or sandbox permissions. This feature covers the built-in
 BUD coding agent. The optional Codex adapter uses its own sandbox and approval.
+
+### Installer startup errors
+
+The installer waits for the web listener and the database worker independently.
+If a process exits, check `web.log` or `worker.log` under your BUD installation
+directory (by default `~/.local/share/bud`). PostgreSQL startup messages are in
+`postgres.log`. The installer uses that directory's `desk.toml` and
+`runtime.env`. Keep `runtime.env` private and preserve it when retrying.

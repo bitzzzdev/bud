@@ -187,11 +187,34 @@ fi
 if tmux -L "$socket" has-session -t =worker 2>/dev/null; then
     tmux -L "$socket" kill-session -t =worker
 fi
-tmux -L "$socket" new-session -d -s web -c "$root" 'set -a; . ./runtime.env; set +a; exec ./bud web'
-for attempt in {1..30}; do
-    if curl -fsS --max-time 2 http://127.0.0.1:3210/ -o /dev/null; then break; fi
-    sleep 1
-done
-curl -fsS --max-time 2 http://127.0.0.1:3210/ -o /dev/null || die 'BUD web did not start. Check the configured bind and tmux logs.'
-tmux -L "$socket" new-session -d -s worker -c "$root" 'set -a; . ./runtime.env; set +a; exec ./bud worker'
-printf 'BUD is listening on the VPS at http://127.0.0.1:3210. Use setup-client.sh on your device.\n'
+start_service() {
+    local service=$1 marker=$2
+    local logfile="$root/$service.log"
+    : > "$logfile"
+    chmod 600 "$logfile"
+    tmux -L "$socket" new-session -d -s "$service" -c "$root" bash -c '
+        exec >> "$1" 2>&1
+        set -e
+        set -a
+        . ./runtime.env
+        set +a
+        export DESK_CONFIG="$PWD/desk.toml"
+        exec ./bud "$2"
+    ' bud-start "$logfile" "$service" || die "Could not launch BUD $service. See $logfile."
+
+    for attempt in {1..30}; do
+        if ! tmux -L "$socket" has-session -t "=$service" 2>/dev/null; then
+            die "BUD $service exited during startup. See $logfile."
+        fi
+        if grep -qF "$marker" "$logfile"; then
+            return
+        fi
+        sleep 1
+    done
+    die "BUD $service did not become ready. See $logfile."
+}
+
+start_service web 'Web API listening on '
+start_service worker 'Commander worker started'
+grep -m 1 '^Web API listening on ' "$root/web.log"
+printf 'BUD is ready. Use setup-client.sh on your device. Logs are in %s.\n' "$root"

@@ -43,11 +43,10 @@ class Model(BaseHTTPRequestHandler):
         if "after completion" in note:
             action = {"operation": "finish", "summary": "Follow-up completed."}
             text = "I received the follow-up after completion."
-        elif messages[-2]["role"] == "tool":
-            assert messages[-2]["content"] == "fixture contents\n"
+        elif any(message["role"] == "tool" for message in messages) and any(message.get("content") == "fixture contents\n" for message in messages):
             action = {"operation": "finish", "summary": "The project file was inspected."}
             text = "Inspection complete."
-        elif "read the fixture" in note:
+        elif "read the fixture" in note or messages[1]["content"] == "Automatic project fixture":
             action = {"operation": "read", "path": "fixture.txt"}
             text = "Reading the selected project file."
         else:
@@ -57,7 +56,7 @@ class Model(BaseHTTPRequestHandler):
         call = {"index": 0, "id": "fixture-" + action["operation"],
                 "function": {"name": "project_tool", "arguments": json.dumps(action)}}
         recovering = any("Tool recovery:" in str(message.get("content")) for message in messages)
-        batch = action["operation"] == "read" and not recovering
+        batch = action["operation"] == "read" and "read the fixture" in note and not recovering
         calls = [call, {**call, "index": 1, "id": "extra"}] if batch else [call]
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")

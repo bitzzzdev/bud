@@ -6,7 +6,9 @@ A Rust web API and background commander for running model-assisted work on a VPS
 
 The API queues each run and returns its ID. With the native worker enabled, BUD waits for approval and then uses its own tools to inspect, edit, and test the selected project. Runs without a project use a fresh workspace. With the native worker disabled, BUD responds in chat. Previously approved legacy tasks still use their stored worker.
 
-The dashboard shows BUD’s visible progress, tool calls, and captured check output as events saved on the VPS. **Interrupt & send** adds your message to the current run. BUD switches to the follow-up after any in-flight tool reaches a saved checkpoint. You can also follow up after the result. Runs remain available on other signed-in devices.
+The dashboard shows BUD’s visible progress, tool calls, and captured check output as events saved on the VPS. **Interrupt & send** adds your message to the current run. BUD switches to the follow-up after any in-flight tool reaches a saved checkpoint. You can also follow up after the result. Runs remain available on other signed-in devices. The dashboard streams visible model text as it arrives. If the model groups multiple actions, the tool recovery adviser helps it retry a single step safely.
+
+In **Settings → Project access**, an owner can enable automatic approval for new runs with a selected project. BUD still limits file access to that project and uses the existing registered development checks. Fresh workspaces and attached release binaries continue to ask for approval.
 
 ## Local setup
 

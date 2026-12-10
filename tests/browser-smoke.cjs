@@ -50,6 +50,11 @@ const {chromium} = require("playwright");
     const policy = await page.evaluate(() => api("project-policy", {auto_approve:true}));
     assert.equal(policy.auto_approve,true);
     assert.equal(await page.evaluate(async () => (await api("project-policy")).auto_approve),true);
+    const run = await page.evaluate(project => api("runs", {
+      provider:"fixture", model:"fixture", prompt:"Automatic project fixture", project, room:""
+    }), process.env.BUD_FIXTURE_PROJECT);
+    await page.goto("http://127.0.0.1:3210/?run=" + run.id);
+    await page.getByText("The project file was inspected.",{exact:true}).waitFor();
   } catch (error) {
     console.error(await page.locator("body").innerText({timeout:3000}).catch(() => ""));
     throw error;

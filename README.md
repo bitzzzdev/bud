@@ -70,10 +70,11 @@ From a BUD checkout or extracted source archive, run `./setup-vps.sh` on the
 Linux VPS or local Linux machine as the user who will run BUD. Install PostgreSQL
 server tools, tmux, OpenSSL, curl, Python 3, and the standard Linux tar and
 checksum tools first. Install Bubblewrap for the built-in coding worker.
-If a matching GitHub Release asset is available, the script uses GitHub CLI
-authentication or HTTPS and verifies the SHA-256 before installing. Otherwise
-it builds the requested tag or checkout with stable Rust and Cargo. Set
-`BUD_VERSION=v0.2.0` to pin a tag and `BUD_HOME` to select the private
+The script downloads the matching GitHub Release binary and verifies its
+SHA-256 before installing. For a private repository, sign in with `gh auth login`
+on the VPS. If a compatible asset is unavailable, the installer exits. Set
+`BUD_BUILD_FROM_SOURCE=1` to allow a source build with stable Rust and Cargo.
+Set `BUD_VERSION=v0.4.0` to pin a tag and `BUD_HOME` to select the private
 installation directory. The first run prompts for your email and password.
 It preserves configuration and generated encryption credentials on reruns.
 The web and worker processes run under tmux. PostgreSQL stores its database under the private installation directory. Use the systemd deployment above for startup after reboot.
@@ -94,8 +95,8 @@ your distribution packages. Use `BUD_PG_BIN` if PostgreSQL's executables
 are outside the system path. Set `BUD_DATABASE_URL` on the first install
 to use an existing PostgreSQL database instead. Existing Docker-backed
 installations retain their database until you explicitly migrate it.
-The installer uses a compatible release when available. If the latest
-release predates this installer, an unpinned install builds the current checkout.
+The installer uses a compatible release. To build the current checkout when a
+compatible release is unavailable, opt in with `BUD_BUILD_FROM_SOURCE=1`.
 
 For local coding, run BUD on your Linux laptop and visit
 `http://127.0.0.1:3210`. On a VPS, use the same interface over the client

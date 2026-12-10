@@ -4,6 +4,7 @@ umask 077
 repo=bitzzzdev/bud
 version=${BUD_VERSION:-latest}
 minimum_latest=0.4.0
+build_from_source=${BUD_BUILD_FROM_SOURCE:-0}
 root=${BUD_HOME:-"$HOME/.local/share/bud"}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
@@ -27,7 +28,8 @@ case $(uname -m) in
     sparc64) arch=sparc64 ;;
     *) arch= ;;
 esac
-[[ $version == latest || $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || die 'BUD_VERSION must be latest or a release tag such as v0.2.0.'
+[[ $version == latest || $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || die 'BUD_VERSION must be latest or a release tag such as v0.4.0.'
+[[ $build_from_source == 0 || $build_from_source == 1 ]] || die 'BUD_BUILD_FROM_SOURCE must be 0 or 1.'
 for tool in openssl tmux curl tar sha256sum python3; do
     command -v "$tool" >/dev/null || die "Install $tool first."
 done
@@ -111,6 +113,9 @@ if install_release; then
 else
     result=$?
     [[ $result == 4 ]] || die 'Release download failed. Check GitHub authentication or connectivity.'
+    if [[ $build_from_source != 1 ]]; then
+        die "No compatible BUD release asset for ${arch:-$(uname -m)} ($version). For this private repository, check gh auth status and repository access. Set BUD_BUILD_FROM_SOURCE=1 to allow a source build."
+    fi
     printf 'Matching release unavailable. Building from source.\n'
     build_source
 fi

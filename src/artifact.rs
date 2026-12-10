@@ -98,7 +98,7 @@ impl Artifact {
         }
         tokio::fs::rename(file, executable)
             .await
-            .map_err(|_| "Cannot stage verified artifact")
+            .map_err(|_| "Cannot stage verified artifact".to_owned())
     }
 }
 

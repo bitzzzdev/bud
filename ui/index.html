@@ -4,10 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BUD</title>
+<link rel="stylesheet" href="/vendor/xterm.css">
 <link rel="stylesheet" href="/app.css">
 <script defer src="/app.js"></script>
 <script defer src="/settings.js"></script>
 <script defer src="/workspace.js"></script>
+<script defer src="/vendor/xterm.js"></script>
+<script defer src="/vendor/xterm-fit.js"></script>
+<script defer src="/terminal.js"></script>
 </head>
 <body>
 <div id="login-view" hidden>
@@ -25,6 +29,7 @@
     <nav aria-label="Workspace configuration">
       <button id="show-skills" class="secondary">Skills &amp; rooms</button>
       <button id="show-agents" class="secondary">Sub-agents</button>
+      <button id="show-terminal" class="secondary">Terminal</button>
       <button id="show-settings" class="secondary">Settings</button>
     </nav>
   </header>
@@ -176,6 +181,18 @@
     </form>
   </section>
   <p id="agents-status" role="status"></p>
+</dialog>
+<dialog id="terminal-dialog">
+  <header>
+    <h2>VPS terminal</h2>
+    <div class="form-actions">
+      <button type="button" id="terminal-new">New tab</button>
+      <button type="button" class="secondary" data-close="terminal-dialog">Hide</button>
+    </div>
+  </header>
+  <p id="terminal-status" role="status"></p>
+  <div id="terminal-tabs" role="tablist" aria-label="VPS terminals"></div>
+  <div id="terminal-panels"></div>
 </dialog>
 </body>
 </html>

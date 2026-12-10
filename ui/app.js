@@ -22,6 +22,7 @@ async function api(path, data) {
 }
 
 function signedOut() {
+  document.dispatchEvent(new Event("bud-signed-out"));
   stream?.close();
   stream = undefined;
   active = null;

@@ -1,6 +1,8 @@
 origin = "http://127.0.0.1:3210"
 bind = "127.0.0.1:3210"
 owner_email = "owner@example.com"
+# Enable owner-operated browser terminals with an absolute shell path.
+# terminal_shell = "/bin/bash"
 
 # project_root = "/srv/bud-projects"
 workspace_root = "/var/lib/vps-agent-worker/workspaces"

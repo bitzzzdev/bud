@@ -131,6 +131,13 @@ def wait_for_dashboard():
 
 
 class ConnectionUI(BaseHTTPRequestHandler):
+    def handle(self):
+        try:
+            super().handle()
+        except ConnectionError:
+            # A browser can navigate away while SSH is still starting.
+            self.close_connection = True
+
     def answer(self, status, message="", dashboard=None):
         choices = "".join(
             f'<label>{label}<input name="{name}" value="{html.escape(current[name], quote=True)}"></label>'
@@ -211,9 +218,11 @@ a{{color:#fff;margin-right:12px}}pre{{white-space:pre-wrap;overflow-wrap:anywher
                 save_destination(user, host)
             except OSError:
                 message += " Could not save the SSH destination."
-            self.answer(200, message, dashboard)
+        except ConnectionError:
+            raise
         except (ValueError, KeyError, OSError):
-            self.answer(400, "Check the VPS address, SSH user, port and local OpenSSH setup.")
+            return self.answer(400, "Check the VPS address, SSH user, port and local OpenSSH setup.")
+        self.answer(200, message, dashboard)
 
 
 def stop():

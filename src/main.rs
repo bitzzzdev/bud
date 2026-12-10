@@ -9,6 +9,7 @@ mod provider;
 mod settings;
 mod skill_sources;
 mod skills;
+mod terminal;
 mod web;
 mod worker;
 

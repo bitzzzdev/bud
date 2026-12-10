@@ -187,3 +187,27 @@ after the last change before BUD can declare completion.
 The dashboard layout is adapted from the
 [Apache-2.0 Eve Chat template](https://github.com/vercel/eve/tree/main/apps/templates/eve-chat-template).
 BUD serves the adapted UI from its Rust process.
+
+### Browser terminal
+
+To enable web terminals, put `terminal_shell = "/bin/bash"` near the top of
+`desk.toml`, before the first section, and restart BUD. Connect through your SSH
+tunnel or configured HTTPS origin, sign in, and open **Terminal → New tab**.
+Each tab has its own interactive shell and uses the Linux account running
+the web service. BUD refuses to start terminal sessions as root. The browser
+terminal is owner-operated and has no connection to the coding agent's tools.
+
+**Hide** keeps the tabs open in the current browser page. Closing a tab,
+disconnecting, or signing out ends its session. Tabs idle for 30 minutes close.
+Run a long job in tmux if it needs to outlive the browser. BUD caps the number
+of simultaneous terminals at eight.
+
+### Release architectures
+
+The GitHub Actions release workflow packages Linux GNU executables for
+x86-64, i686, ARM64, ARMv7 hard-float, ARMv5TE soft-float, PowerPC,
+PowerPC64, PowerPC64 little-endian, RISC-V 64, s390x, and SPARC64.
+GitHub builds x86-64 and ARM64 natively and smoke-tests cross builds with
+QEMU. Every asset has a SHA-256 checksum. Version tags publish the artifacts.
+Dev pushes and manual runs build and test the matrix. The VPS installer picks
+the matching ABI when a release asset is available.

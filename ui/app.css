@@ -97,3 +97,13 @@ main{grid-row:2;min-height:70dvh}
 }
 
 .run-actions #resume-note{width:min(44vw,230px);font-size:13px}
+
+#terminal-dialog{width:min(94vw,1000px);max-height:90dvh;padding:16px;background:#111;color:var(--text);border:1px solid #343434;border-radius:16px}
+#terminal-dialog header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#terminal-status{color:var(--muted);font-size:13px;margin:6px 0}
+#terminal-tabs{display:flex;gap:5px;overflow-x:auto;margin:8px 0}
+.terminal-tab{display:flex;gap:2px;white-space:nowrap}
+.terminal-tab button[aria-selected=true]{background:var(--fill)}
+.terminal-panel{height:min(58dvh,560px);background:#0c0c0c;border:1px solid #333;border-radius:8px;padding:8px;overflow:hidden}
+.terminal-panel .xterm{height:100%}
+@media(max-width:740px){#terminal-dialog{width:98vw;padding:10px}.terminal-panel{height:52dvh}}

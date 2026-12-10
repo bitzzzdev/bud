@@ -12,6 +12,7 @@ pub struct Config {
     pub providers: Vec<Provider>,
     pub openai_worker: Option<ApiWorker>,
     pub codex: Option<Codex>,
+    pub terminal_shell: Option<PathBuf>,
     pub native: Option<Native>,
 }
 
@@ -71,6 +72,10 @@ impl Config {
                 .as_ref()
                 .is_some_and(|p| !p.is_absolute())
             || config.owner_email.trim().is_empty()
+            || config
+                .terminal_shell
+                .as_ref()
+                .is_some_and(|p| !p.is_absolute())
             || config.providers.is_empty()
         {
             return Err("Invalid origin, loopback bind, workspace root, owner or providers".into());

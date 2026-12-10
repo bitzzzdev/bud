@@ -4,7 +4,7 @@ use crate::{
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
 use axum::{
     Json, Router,
-    extract::{Path, Query, Request, State},
+    extract::{Path, Query, Request, State, ws::WebSocketUpgrade},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{
@@ -64,6 +64,7 @@ struct Web {
     app: Arc<App>,
     password_hash: Arc<str>,
     login_lock: Arc<tokio::sync::Mutex<()>>,
+    terminals: Arc<tokio::sync::Semaphore>,
 }
 
 pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
@@ -77,6 +78,7 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
         app,
         password_hash: password.into(),
         login_lock: Default::default(),
+        terminals: Arc::new(tokio::sync::Semaphore::new(8)),
     };
     let router = Router::new()
         .route(
@@ -119,6 +121,42 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
                 )
             }),
         )
+        .route(
+            "/terminal.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../ui/terminal.js"),
+                )
+            }),
+        )
+        .route(
+            "/vendor/xterm.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../ui/vendor/xterm.js"),
+                )
+            }),
+        )
+        .route(
+            "/vendor/xterm-fit.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../ui/vendor/xterm-fit.js"),
+                )
+            }),
+        )
+        .route(
+            "/vendor/xterm.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css")],
+                    include_str!("../ui/vendor/xterm.css"),
+                )
+            }),
+        )
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/setup", get(setup))
@@ -137,6 +175,7 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/skill-sources", post(save_sources))
         .route("/api/agents", get(list_agents).post(save_agent))
         .route("/api/skill-supervisor", post(save_supervisor))
+        .route("/api/terminal", get(open_terminal))
         .with_state(state.clone())
         .layer(middleware::from_fn_with_state(state.clone(), boundary));
     let listener = tokio::net::TcpListener::bind(&state.app.config.bind).await?;
@@ -158,7 +197,7 @@ fn cookie(headers: &HeaderMap) -> Option<&str> {
         })
 }
 
-async fn session(db: &tokio_postgres::Client, token: &str) -> Result<bool, Failure> {
+pub(crate) async fn session(db: &tokio_postgres::Client, token: &str) -> Result<bool, Failure> {
     Ok(db
         .query_opt(
             "SELECT 1 FROM sessions WHERE token_hash=$1 AND expires>now()",
@@ -193,12 +232,25 @@ async fn boundary(State(web): State<Web>, request: Request, next: Next) -> Respo
             Err(failure) => return failure.into_response(),
         }
     }
+    let socket_origin = if let Some(host) = origin.strip_prefix("https://") {
+        format!("wss://{host}")
+    } else {
+        format!("ws://{}", origin.trim_start_matches("http://"))
+    };
+    let csp = HeaderValue::from_str(&format!("default-src 'self'; connect-src 'self' {socket_origin}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"))
+        .unwrap_or_else(|_| HeaderValue::from_static("default-src 'none'"));
     let mut response = next.run(request).await;
     response.headers_mut().extend([
-        (header::CACHE_CONTROL,HeaderValue::from_static("no-store")),
-        (header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")),
-        (header::X_CONTENT_TYPE_OPTIONS,HeaderValue::from_static("nosniff")),
-        (header::REFERRER_POLICY,HeaderValue::from_static("no-referrer")),
+        (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        (header::CONTENT_SECURITY_POLICY, csp),
+        (
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ),
+        (
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        ),
     ]);
     response
 }
@@ -309,7 +361,7 @@ async fn setup(State(web): State<Web>) -> Json<Value> {
     let config = &web.app.config;
     Json(json!({
         "providers":config.providers.iter().map(|p|json!({"id":p.id,"name":p.name})).collect::<Vec<_>>(),
-        "native":config.native.is_some(),"codex":config.codex.is_some(),"openai":config.openai_worker.is_some()
+        "terminal":crate::terminal::available(&web.app),"native":config.native.is_some(),"codex":config.codex.is_some(),"openai":config.openai_worker.is_some()
     }))
 }
 
@@ -774,4 +826,37 @@ async fn save_supervisor(State(web): State<Web>, Json(input): Json<SupervisorSet
         .await
         .map_err(unavailable)?;
     list_agents(State(web)).await
+}
+
+async fn open_terminal(
+    State(web): State<Web>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Result<Response, Failure> {
+    if headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        != Some(web.app.config.origin.as_str())
+    {
+        return Err(error(StatusCode::FORBIDDEN, "Request origin rejected"));
+    }
+    if !crate::terminal::available(&web.app) {
+        return Err(error(StatusCode::FORBIDDEN, "The VPS terminal is disabled"));
+    }
+    let token = cookie(&headers)
+        .ok_or(error(StatusCode::UNAUTHORIZED, "Sign in to continue"))?
+        .to_owned();
+    let permit = web.terminals.try_acquire_owned().map_err(|_| {
+        error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Eight terminal tabs are already open",
+        )
+    })?;
+    Ok(upgrade
+        .max_message_size(16 * 1024)
+        .max_frame_size(16 * 1024)
+        .on_upgrade(move |socket| async move {
+            let _permit = permit;
+            crate::terminal::run(web.app, token, socket).await;
+        }))
 }

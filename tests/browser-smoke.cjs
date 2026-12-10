@@ -5,8 +5,8 @@ const {chromium} = require("playwright");
 
 (async () => {
   const browser = await chromium.launch();
+  const page = await browser.newPage({viewport:{width:390,height:850}});
   try {
-    const page = await browser.newPage({viewport:{width:390,height:850}});
     const mode = process.argv[2];
     if (mode === "connect") {
       await page.goto("http://127.0.0.1:3211/");
@@ -44,6 +44,9 @@ const {chromium} = require("playwright");
     await page.locator("#send").click();
     await page.getByText("Follow-up completed.",{exact:true}).waitFor();
     assert.equal(page.url(),url);
+  } catch (error) {
+    console.error(await page.locator("body").innerText({timeout:3000}).catch(() => ""));
+    throw error;
   } finally {
     await browser.close();
   }

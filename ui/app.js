@@ -6,6 +6,7 @@ let catalog = [];
 let active = null;
 let stream;
 let shownStatus;
+let latestWork = "";
 let selection = 0;
 let interactive = false;
 let sending = false;
@@ -204,12 +205,10 @@ function updateComposer() {
 }
 
 function setStatus(run) {
-  if (shownStatus !== run.status) {
-    el("work-label").textContent = workStages[run.status] || "";
-  }
   shownStatus = run.status;
   interactive = run.interactive;
   el("run-working").hidden = !workStages[run.status];
+  el("work-label").textContent = (run.status === "working" && latestWork) || workStages[run.status] || "";
   el("composer").hidden = !interactive;
   updateComposer();
   el("context").textContent = [run.model, run.room, run.project, run.status.replaceAll("_", " ")].filter(Boolean).join(" · ");
@@ -249,6 +248,7 @@ async function viewRun(id) {
   history.replaceState(null, "", url);
   el("title").textContent = "Run activity";
   shownStatus = null;
+  latestWork = "";
   el("desk").classList.remove("new-chat");
   sidebar(false);
   el("welcome").hidden = true;
@@ -266,9 +266,9 @@ async function viewRun(id) {
   events.onmessage = (message) => {
     if (generation !== selection) return;
     const event = JSON.parse(message.data);
-    if (shownStatus === "working" && ["phase", "tool"].includes(event.kind)) {
-      el("work-label").textContent = event.body;
-    }
+    if (event.kind === "working") latestWork = "";
+    if (["phase", "tool"].includes(event.kind)) latestWork = event.body;
+    if (shownStatus === "working") el("work-label").textContent = latestWork || workStages.working;
     if (event.kind !== "phase") {
       const label = {commander:"BUD · Plan", supervisor:"Supervisor", progress:"BUD · Progress", blocked:"Action blocked", answer:"BUD · Result", delegation:"Approval requested", owner:"Your follow-up", tool:"Tool call"}[event.kind];
       entry(label || event.kind.replaceAll("_", " "), event.body, event.kind === "owner" ? "user" : event.kind);
@@ -297,6 +297,7 @@ function newRun(clearUrl = true) {
     history.replaceState(null, "", url);
   }
   shownStatus = null;
+  latestWork = "";
   el("prompt").value = "";
   el("desk").classList.add("new-chat");
   sidebar(false);

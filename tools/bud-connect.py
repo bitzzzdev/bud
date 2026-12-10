@@ -313,5 +313,7 @@ if __name__ == "__main__":
                     print(f"Automatic SSH connection could not start: {error}", file=sys.stderr)
             print(f"BUD connection settings at {ORIGIN}", flush=True)
             server.serve_forever()
+    except KeyboardInterrupt:
+        pass
     finally:
         stop()

@@ -4,9 +4,9 @@ A Rust web API and background commander for running model-assisted work on a VPS
 
 ## Run lifecycle
 
-The API queues a run and immediately returns its ID. A separate worker claims it. The commander either answers directly or delegates one task using function calling. An OpenAI-compatible worker can handle text analysis. A Codex task waits for the owner to confirm the instruction, then starts the configured Codex CLI in a fresh workspace. The commander may summarize the result. The browser reconnects to the activity log using Server-Sent Events, and displays Codex command text, captured output, and exit codes. Workspaces are retained on the VPS under the configured root.
+The API queues each run and returns its ID. With the native worker enabled, BUD waits for approval and then uses its own tools to inspect, edit, and test the selected project. Runs without a project use a fresh workspace. With the native worker disabled, BUD responds in chat. Previously approved legacy tasks still use their stored worker.
 
-The database coordinates approvals and cancellation across devices. A cancelled run stops its local Codex process group and any pending API request is dropped. An external provider may still finish a request it already accepted. After a worker interruption, queued and approved runs remain eligible to start. Executions already in progress are marked interrupted for review. The worker handles one run at a time.
+The dashboard shows BUD’s visible progress, tool calls, and captured check output as events saved on the VPS. **Interrupt & send** adds your message to the current run. BUD switches to the follow-up after any in-flight tool reaches a saved checkpoint. You can also follow up after the result. Runs remain available on other signed-in devices.
 
 ## Local setup
 
@@ -32,7 +32,7 @@ Install a current stable Rust toolchain, PostgreSQL 17 or Docker with Compose, a
    target/release/bud worker
    ```
 
-6. Open `http://127.0.0.1:3210` and sign in. Kilo model discovery can work without a key. Inference depends on the provider's account, model, and rate limits. Select a tool-capable model to delegate if workers are enabled.
+6. Open `http://127.0.0.1:3210` and sign in. Kilo model discovery can work without a key. Inference depends on the provider's account, model, and rate limits. Select a model with tool calling to use the native worker.
 
 ## Deploy to a Linux VPS
 
@@ -54,15 +54,13 @@ The app is a single-owner service. It uses an Argon2id password hash, persistent
 
 ## Use BUD from localhost on a laptop or Android
 
-Run the BUD API and worker on the VPS with the sample loopback origin and bind. On Android, install Python and OpenSSH in Termux. On either client, run `python tools/bud-connect.py`, open `http://127.0.0.1:3211`, and enter the VPS address, SSH port, username and optional private key path. First verify the VPS host key using OpenSSH and store it in your local known_hosts. Load your key in an SSH agent if it requires a passphrase. After connecting, open `http://127.0.0.1:3210` and sign in to BUD. On the first interactive launch, enter your SSH destination as `user@ip` to prefill the browser form. The client remembers the username and address locally. The SSH port and key path are entered in the browser. The connector shows **Open BUD** once it can reach the dashboard through SSH. Use **Check connection** for a fresh status if the tunnel is still starting. SSH errors are shown on the connection page. Disconnecting the client leaves queued and started VPS jobs running.
+Run the BUD API and worker on the VPS with the sample loopback origin and bind. Run `./setup-client.sh` on your laptop or in Termux, then open `http://127.0.0.1:3211`. On first launch, enter `user@ip`. First verify the VPS host key with OpenSSH and load an encrypted key into ssh-agent if applicable. The connector saves the SSH destination, port, and optional local key path. It reconnects on startup, shows whether SSH or the VPS web server is still starting, and opens `http://127.0.0.1:3210` as soon as BUD responds. Use `http://127.0.0.1:3211/settings` to change the destination while connected. Disconnecting leaves VPS jobs running.
 
 ## Configure providers, models, and VPS projects
 
 Generate a 32-byte key with `openssl rand -hex 32` and set the same `BUD_SETTINGS_KEY` in the web and worker environments before storing API keys. Keep this key with your private deployment configuration and back it up separately from PostgreSQL. In BUD's **Settings**, configure API endpoints, enter or clear provider keys, and save commander and text-worker models. Saved API keys are encrypted in PostgreSQL and the settings response exposes only their presence. Existing environment keys remain available until overridden or cleared. Listener, owner authentication, database connection, optional base directory for relative project paths and executable paths remain VPS operator settings.
 
-Enter an absolute VPS project path such as `/home/dev/ATY` in the run form. BUD shows the resolved path for approval. If you set `project_root`, relative paths such as `ATY` are resolved inside it. The BUD service account needs access to the project folder. The approved Codex worker mounts it read-only at `/project` and can build or test copies in `/workspace`. Keep credentials outside these source trees. The workspace can start with a verified artifact staged inside the named project. For this repository, download the exact GitHub Actions artifact using `gh run download` and check `sha256sum -c bud.sha256` before staging it. Installing a system-wide binary remains an operator action.
-
-For GUI testing of copied or staged apps, install `xvfb`, `xauth`, and the required browser or desktop test tools on the VPS and enable `desktop = true` in the Codex configuration. BUD starts each Codex run with a separate virtual display, where the worker can run suitable UI test tools for clicking and dragging. GPU-dependent apps or tools requiring network access need a separately configured test environment. The timeline shows the command, captured output and any progress messages the worker emits.
+Enter an absolute VPS project path such as `/home/dev/ATY` in the run form. BUD shows the resolved path for approval. If you set `project_root`, relative paths such as `ATY` are resolved inside it. The BUD service account needs access to the project folder. BUD edits the approved project in place and runs registered development checks with Bubblewrap. An attached GitHub Release binary is verified against its SHA-256 and exposed read-only at `/artifact` during checks. Installing a system-wide binary remains an operator action.
 
 ## Setup scripts
 

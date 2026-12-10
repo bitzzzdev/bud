@@ -1,0 +1,50 @@
+const {writeFileSync} = require("node:fs");
+const {join} = require("node:path");
+const assert = require("node:assert/strict");
+const {chromium} = require("playwright");
+
+(async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({viewport:{width:390,height:850}});
+    const mode = process.argv[2];
+    if (mode === "connect") {
+      await page.goto("http://127.0.0.1:3211/");
+      await page.locator("#spinner").waitFor({state:"visible"});
+      writeFileSync(join(process.env.BUD_FIXTURE_ROOT, "browser-ready"), "");
+      await page.waitForURL("http://127.0.0.1:3210/", {timeout:15000});
+      assert.equal(await page.title(), "BUD");
+      return;
+    }
+    const fetched = [];
+    page.on("request", request => fetched.push(request.url()));
+    await page.goto("http://127.0.0.1:3210/");
+    await page.locator("#email").fill("owner@example.test");
+    await page.locator("#password").fill("browser-fixture-password");
+    await page.getByRole("button",{name:"Sign in"}).click();
+    await page.getByText("How can I help you today?").waitFor();
+    assert.equal(fetched.some(url => url.includes("/vendor/xterm")), false);
+    await page.locator("#pick-model").click();
+    await page.locator("#model option[value=fixture]").waitFor({state:"attached"});
+    await page.locator("#model").selectOption("fixture");
+    await page.locator("#sidebar-toggle").click();
+    await page.getByText("Project & attachments").click();
+    await page.locator("#project").fill(process.env.BUD_FIXTURE_PROJECT);
+    await page.locator("#prompt").fill("Inspect this fixture project");
+    await page.locator("#send").click();
+    await page.getByRole("button",{name:"Approve",exact:true}).click();
+    await page.getByText("Waiting for the model’s next step.",{exact:true}).waitFor();
+    assert.equal(await page.locator("#run-working .spinner").isVisible(), true);
+    await page.locator("#prompt").fill("Please read the fixture first.");
+    await page.getByRole("button",{name:"Interrupt and send follow-up"}).click();
+    await page.getByText("Read fixture.txt",{exact:true}).first().waitFor();
+    await page.getByText("The project file was inspected.",{exact:true}).waitFor();
+    const url = page.url();
+    await page.locator("#prompt").fill("Confirm after completion");
+    await page.locator("#send").click();
+    await page.getByText("Follow-up completed.",{exact:true}).waitFor();
+    assert.equal(page.url(),url);
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

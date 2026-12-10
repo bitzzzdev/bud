@@ -47,11 +47,11 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
     app.db.execute(
         "WITH changed AS (
             UPDATE runs SET status=CASE
-                WHEN status='working' AND task->>'worker'='bud' THEN
+                WHEN status IN ('working','interrupting') AND task->>'worker'='bud' THEN
                     CASE WHEN EXISTS(SELECT 1 FROM native_checkpoints WHERE run_id=runs.id AND pending) THEN 'paused' ELSE 'delegated' END
                 WHEN status='planning' THEN 'queued'
                 ELSE 'interrupted' END
-            WHERE status IN ('planning','working') RETURNING id,status
+            WHERE status IN ('planning','working','interrupting') RETURNING id,status
          ) INSERT INTO events (run_id,kind,body)
            SELECT id,status,CASE WHEN status='paused' THEN 'Worker restarted during a tool action. Inspect the project, then resume.'
                 WHEN status IN ('delegated','queued') THEN 'Worker restarted. Run queued to continue.'
@@ -103,6 +103,16 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
             output=operation=>Some(output),
             outcome=monitor(&app,&run.id,&status)=>{outcome?;None},
         };
+        db::transition(
+            &app.db,
+            &run.id,
+            "interrupting",
+            "delegated",
+            "resumed",
+            "BUD is continuing with your follow-up.",
+            None,
+        )
+        .await?;
         if let Some(Err(message)) = result {
             db::transition(
                 &app.db, &run.id, &status, "failed", "failed", &message, None,
@@ -117,9 +127,11 @@ async fn monitor(app: &App, id: &str, expected: &str) -> db::Result<()> {
         sleep(Duration::from_millis(500)).await;
         let row = app
             .db
-            .query_one("SELECT status FROM runs WHERE id=$1", &[&id])
+            .query_one("SELECT status, EXISTS(SELECT 1 FROM native_checkpoints WHERE run_id=runs.id AND pending) FROM runs WHERE id=$1", &[&id])
             .await?;
-        if row.get::<_, String>(0) != expected {
+        let status: String = row.get(0);
+        let pending: bool = row.get(1);
+        if status != expected && !(status == "interrupting" && pending) {
             return Ok(());
         }
     }
@@ -131,13 +143,16 @@ fn bounded(value: &str, limit: usize) -> String {
 
 async fn plan(app: &App, run: &Run) -> Result<(), String> {
     let id = &run.id;
-    if app.config.native.is_some() && !run.project.is_empty() && run.artifact.is_none() {
-        app.config
-            .approved_project(&run.project)?
-            .ok_or("Project unavailable")?;
+    if app.config.native.is_some() {
+        let project = app.config.approved_project(&run.project)?;
         let task = Task {
             worker: Adapter::Bud,
             instruction: run.prompt.clone(),
+        };
+        let message = if project.is_some() {
+            "BUD will work directly in the selected project after approval."
+        } else {
+            "BUD will work directly in a fresh workspace after approval. Select a VPS project in a new run to work on existing files."
         };
         return change(
             app,
@@ -145,96 +160,68 @@ async fn plan(app: &App, run: &Run) -> Result<(), String> {
             "planning",
             "waiting_approval",
             "delegation",
-            "BUD is ready to edit the selected project and run isolated development checks.",
+            message,
             Some(json!(task)),
         )
         .await;
     }
-    let selected = settings::resolve(app, &run.provider).await?;
-    let api_worker = settings::worker(app).await?;
-    let mut body = json!({"model":run.model,"stream":false,"messages":[
-        {"role":"system","content":"You are BUD, the commander for authorized software work. State your immediate next step briefly in your visible response before delegating. Answer directly or delegate one self-contained task. Codex works on code in an isolated new workspace and requires owner approval. The OpenAI worker can draft or analyze text. Never ask for credentials, offensive security work, a shell command on the host, or actions against external targets. Only the declared worker adapters exist."},
-        {"role":"user","content":run.prompt}
-    ]});
-    if run.artifact.is_some() {
-        body["messages"][0]["content"] = json!(
-            "You are BUD. The owner attached a verified-artifact specification. Delegate an appropriate build or test task to Codex and give a short visible progress update. The artifact will be available at /workspace/artifact after approval."
+    if !run.project.is_empty() || run.artifact.is_some() {
+        return Err(
+            "Enable the [native] BUD worker on the VPS to work on a project or artifact.".into(),
         );
     }
-    let mut adapters = Vec::new();
-    if app.config.codex.is_some() {
-        adapters.push("codex");
-    }
-    if api_worker.is_some() {
-        adapters.push("openai");
-    }
-    if !adapters.is_empty() {
-        body["tools"] = json!([{"type":"function","function":{"name":"delegate",
-            "description":"Propose a self-contained task for an available worker.",
-            "parameters":{"type":"object","additionalProperties":false,"required":["worker","instruction"],"properties":{
-                "worker":{"type":"string","enum":adapters},"instruction":{"type":"string"}
-            }}
-        }}]);
-    }
-    let reply = provider::completion(&app.http, &selected, body).await?;
-    let text = reply["content"].as_str().unwrap_or_default();
-    let calls = reply["tool_calls"]
-        .as_array()
-        .filter(|calls| !calls.is_empty());
-    let Some(calls) = calls else {
-        if text.trim().is_empty() {
-            return Err("Commander returned an empty answer".into());
-        }
-        change(
-            app,
-            id,
-            "planning",
-            "completed",
-            "answer",
-            &bounded(text, 24_000),
-            None,
-        )
-        .await?;
-        return Ok(());
-    };
-    if calls.len() != 1 || calls[0]["function"]["name"] != "delegate" {
-        return Err("Commander must select exactly one declared worker".into());
-    }
-    let args = calls[0]["function"]["arguments"]
+    let selected = settings::resolve(app, &run.provider).await?;
+    let mut messages = vec![
+        json!({"role":"system","content":"You are BUD. This run has no coding tools. Answer directly. For tasks needing project files or tests, explain that the owner needs to enable the native BUD worker and select a project. Never claim to have delegated, edited files, or called tools."}),
+        json!({"role":"user","content":run.prompt}),
+    ];
+    messages.extend(
+        db::run_conversation(&app.db, id)
+            .await
+            .map_err(|_| "Could not load follow-up messages")?,
+    );
+    let reply = provider::completion(
+        &app.http,
+        &selected,
+        json!({"model":run.model,"messages":messages,"stream":false}),
+    )
+    .await?;
+    let text = reply["content"]
         .as_str()
-        .ok_or("Invalid worker arguments")?;
-    let task: Task = serde_json::from_str(args).map_err(|_| "Invalid worker arguments")?;
-    if task.instruction.trim().is_empty()
-        || task.instruction.len() > 16_000
-        || task.instruction.contains('\0')
-    {
-        return Err("Worker instruction exceeds allowed limits".into());
-    }
-    let state = match task.worker {
-        Adapter::Codex if app.config.codex.is_some() => "waiting_approval",
-        Adapter::Openai if api_worker.is_some() => "delegated",
-        _ => return Err("Worker is unavailable".into()),
-    };
-    if !text.trim().is_empty() {
-        write_event(app, id, "commander", &bounded(text, 12_000)).await?;
-    }
+        .filter(|s| !s.trim().is_empty())
+        .ok_or("BUD returned no visible response")?;
     change(
         app,
         id,
         "planning",
-        state,
-        "delegation",
-        &task.instruction,
-        Some(json!(task)),
+        "completed",
+        "answer",
+        &bounded(text, 24000),
+        None,
     )
-    .await?;
-    Ok(())
+    .await
 }
 
 async fn delegate(app: &App, run: &Run, task: Option<Value>) -> Result<(), String> {
     let task: Task = serde_json::from_value(task.ok_or("Delegation has no persisted task")?)
         .map_err(|_| "Stored task is invalid")?;
     if matches!(task.worker, Adapter::Bud) {
+        if let Some(artifact) = &run.artifact {
+            let workspace = app.config.workspace_root.join(&run.id);
+            tokio::fs::create_dir_all(&workspace)
+                .await
+                .map_err(|_| "Could not prepare the artifact workspace")?;
+            if !workspace.join("artifact").is_file() {
+                write_event(
+                    app,
+                    &run.id,
+                    "progress",
+                    "BUD is downloading and verifying the attached artifact.",
+                )
+                .await?;
+                artifact.stage(&app.http, &workspace).await?;
+            }
+        }
         let answer = native::run(
             app,
             &run.id,

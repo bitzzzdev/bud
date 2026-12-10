@@ -1,0 +1,151 @@
+"""Exercise the BUD browser and SSH connector with a local model fixture."""
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.request import urlopen
+from urllib.error import URLError
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = ROOT / "target/release/bud"
+ORIGIN = "http://127.0.0.1:3210"
+
+
+class Model(BaseHTTPRequestHandler):
+    def send_json(self, payload):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        try:
+            self.wfile.write(json.dumps(payload).encode())
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_GET(self):
+        self.send_json({"data": [{"id": "fixture", "name": "Fixture model"}]})
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert [tool["function"]["name"] for tool in body["tools"]] == ["project_tool"]
+        messages = body["messages"]
+        note = str(messages[-1]["content"])
+        if "after completion" in note:
+            action = {"operation": "finish", "summary": "Follow-up completed."}
+            text = "I received the follow-up after completion."
+        elif messages[-2]["role"] == "tool":
+            assert messages[-2]["content"] == "fixture contents\n"
+            action = {"operation": "finish", "summary": "The project file was inspected."}
+            text = "Inspection complete."
+        elif "read the fixture" in note:
+            action = {"operation": "read", "path": "fixture.txt"}
+            text = "Reading the selected project file."
+        else:
+            # The browser must be able to send a follow-up while this request is pending.
+            threading.Event().wait(30)
+            return
+        self.send_json({"choices": [{"message": {"content": text, "tool_calls": [{
+            "id": "fixture-" + action["operation"], "type": "function",
+            "function": {"name": "project_tool", "arguments": json.dumps(action)},
+        }]}}]})
+
+    def log_message(self, *_):
+        pass
+
+
+def start(env, *args):
+    return subprocess.Popen(args, env=env)
+
+
+def wait_http(url):
+    for _ in range(100):
+        try:
+            with urlopen(url, timeout=0.5):
+                return
+        except (URLError, TimeoutError):
+            time.sleep(0.1)
+    raise RuntimeError(f"Service is unavailable at {url}")
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    model = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    threading.Thread(target=model.serve_forever, daemon=True).start()
+    project = root / "project"
+    project.mkdir()
+    (project / "fixture.txt").write_text("fixture contents\n")
+    config = root / "desk.toml"
+    config.write_text(f'''origin="{ORIGIN}"
+bind="127.0.0.1:3210"
+owner_email="owner@example.test"
+workspace_root="{root}/workspaces"
+[[providers]]
+id="fixture"
+name="Fixture"
+base="http://127.0.0.1:{model.server_port}/v1"
+[native]
+bubblewrap="/usr/bin/bwrap"
+''')
+    password = subprocess.check_output([BINARY, "hash-password"], input=b"browser-fixture-password")
+    env = {**os.environ, "DESK_CONFIG": str(config), "DESK_PASSWORD_HASH": password.decode().strip(),
+           "BUD_FIXTURE_PROJECT": str(project), "BUD_FIXTURE_ROOT": str(root)}
+    processes = []
+    try:
+        # Fake OpenSSH transparently proxies port 3210 while the actual BUD web service
+        # starts on a different backend port. The delay exceeds the old two-second wait.
+        fake = root / "ssh"
+        fake.write_text("""#!/usr/bin/env python3
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import time, urllib.request
+from pathlib import Path
+while not Path(__file__).with_name("browser-ready").exists():
+    time.sleep(.05)
+time.sleep(3)
+class Tunnel(BaseHTTPRequestHandler):
+    def do_GET(self):
+        try:
+            req = urllib.request.Request('http://127.0.0.1:13210' + self.path,
+                                         headers={'Host': '127.0.0.1:3210'})
+            with urllib.request.urlopen(req) as response:
+                body = response.read()
+                self.send_response(200)
+                self.send_header('Content-Type', response.headers['Content-Type'])
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        except OSError:
+            self.send_error(502)
+ThreadingHTTPServer(('127.0.0.1', 3210), Tunnel).serve_forever()
+""")
+        fake.chmod(0o700)
+        connector = root / "bud-connect.py"
+        shutil.copyfile(ROOT / "tools/bud-connect.py", connector)
+        (root / "destination").write_text("fixture@localhost\n")
+        connector_env = {**env, "PATH": str(root) + os.pathsep + env["PATH"]}
+        processes.append(start(connector_env, sys.executable, connector))
+        wait_http("http://127.0.0.1:3211/")
+        # The connector browser check uses the actual BUD HTML behind the delayed tunnel.
+        config.write_text(config.read_text().replace('bind="127.0.0.1:3210"', 'bind="127.0.0.1:13210"'))
+        web = start(env, BINARY, "web")
+        processes.append(web)
+        subprocess.run(["node", ROOT / "tests/browser-smoke.cjs", "connect"], env=env, check=True)
+        processes[0].send_signal(signal.SIGINT)
+        processes[0].wait(timeout=10)
+        web.terminate()
+        web.wait(timeout=10)
+        config.write_text(config.read_text().replace('bind="127.0.0.1:13210"', 'bind="127.0.0.1:3210"'))
+        processes.append(start(env, BINARY, "web"))
+        wait_http(ORIGIN)
+        processes.append(start(env, BINARY, "worker"))
+        subprocess.run(["node", ROOT / "tests/browser-smoke.cjs", "run"], env=env, check=True)
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.send_signal(signal.SIGINT if process is processes[0] else signal.SIGTERM)
+                process.wait(timeout=10)

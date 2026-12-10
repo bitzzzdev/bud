@@ -60,3 +60,17 @@ pub async fn events(db: &Client, id: &str, cursor: i64) -> Result<Vec<(i64, Valu
         (id,json!({"id":id, "kind":row.get::<_,String>(1), "body":row.get::<_,String>(2), "created":row.get::<_,String>(3)}))
     }).collect())
 }
+
+pub async fn run_conversation(db: &Client, id: &str) -> Result<Vec<Value>> {
+    let rows=db.query("SELECT kind,body FROM
+        (SELECT id,kind,body FROM events WHERE run_id=$1 AND kind IN ('owner','answer') ORDER BY id DESC LIMIT 20) AS recent
+        ORDER BY id",&[&id]).await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let kind: String = row.get(0);
+            let body: String = row.get(1);
+            json!({"role":if kind=="owner"{"user"}else{"assistant"}, "content":body})
+        })
+        .collect())
+}

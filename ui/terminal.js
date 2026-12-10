@@ -3,6 +3,30 @@ const terminalTabs = new Map();
 const terminalEncoder = new TextEncoder();
 let terminalSelection = null;
 let terminalSequence = 0;
+let terminalAssets;
+
+function terminalScript(path) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = path;
+    script.onload = resolve;
+    script.onerror = () => { script.remove(); reject(new Error("Could not load the terminal.")); };
+    document.head.append(script);
+  });
+}
+
+function loadTerminal() {
+  if (!terminalAssets) {
+    const css = document.createElement("link");
+    css.rel = "stylesheet";
+    css.href = "/vendor/xterm.css";
+    document.head.append(css);
+    terminalAssets = (window.Terminal ? Promise.resolve() : terminalScript("/vendor/xterm.js"))
+      .then(() => terminalScript("/vendor/xterm-fit.js"))
+      .catch(error => { css.remove(); terminalAssets = undefined; throw error; });
+  }
+  return terminalAssets;
+}
 
 function terminalStatus(text) {
   el("terminal-status").textContent = text;
@@ -126,7 +150,18 @@ el("show-terminal").addEventListener("click", () => {
     terminalStatus("Open a tab to start a shell on the VPS.");
   }
 });
-el("terminal-new").addEventListener("click", openTerminalTab);
+el("terminal-new").addEventListener("click", async () => {
+  el("terminal-new").disabled = true;
+  terminalStatus("Loading terminal…");
+  try {
+    await loadTerminal();
+    if (terminalDialog.open && setup?.terminal && !el("desk").hidden) openTerminalTab();
+  } catch (error) {
+    terminalStatus(error.message);
+  } finally {
+    el("terminal-new").disabled = !setup?.terminal || terminalTabs.size >= 8;
+  }
+});
 document.addEventListener("bud-signed-out", () => {
   for (const id of terminalTabs.keys()) removeTerminal(id);
   terminalDialog.close();

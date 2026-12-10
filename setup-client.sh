@@ -27,7 +27,7 @@ else
 fi
 python3 -c 'import ast,pathlib,sys; ast.parse(pathlib.Path(sys.argv[1]).read_bytes())' "$connector"
 install -m 600 "$connector" "$root/bud-connect.py"
-printf 'BUD client installed.\n'
+printf 'BUD client installed. Open http://127.0.0.1:3211 on this device.\n'
 if [[ ${1:-} != --install-only ]]; then
     python3 "$root/bud-connect.py"
 fi

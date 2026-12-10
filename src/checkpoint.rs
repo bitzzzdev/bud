@@ -15,6 +15,8 @@ pub struct State {
     pub activity: String,
     #[serde(default)]
     pub resume_note: String,
+    #[serde(default)]
+    pub last_followup: i64,
     pub skills: String,
     pub advice: String,
     #[serde(default)]
@@ -39,7 +41,8 @@ pub async fn save(app: &App, id: &str, state: &State, pending: bool) -> Result<(
         .db
         .execute(
             "INSERT INTO native_checkpoints (run_id,state,pending)
-         SELECT id,$2,$3 FROM runs WHERE id=$1 AND status='working' FOR UPDATE
+         SELECT id,$2,$3 FROM runs WHERE id=$1 AND (status='working' OR
+           (status='interrupting' AND NOT $3 AND EXISTS (SELECT 1 FROM native_checkpoints WHERE run_id=$1 AND pending))) FOR UPDATE
          ON CONFLICT(run_id) DO UPDATE SET state=EXCLUDED.state,pending=EXCLUDED.pending",
             &[&id, &json!(state), &pending],
         )

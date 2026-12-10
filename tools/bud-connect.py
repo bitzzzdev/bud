@@ -2,13 +2,13 @@
 import html
 import http.client
 import ipaddress
+import json
 import os
 import re
 import socket
 import subprocess
 import sys
 import threading
-import time
 from collections import deque
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -19,6 +19,7 @@ HOST = "127.0.0.1:3211"
 ORIGIN = "http://" + HOST
 DASHBOARD_HOST = "127.0.0.1"
 DASHBOARD_PORT = 3210
+DASHBOARD = f"http://{DASHBOARD_HOST}:{DASHBOARD_PORT}/"
 DESTINATION = Path(__file__).with_name("destination")
 process = None
 ssh_errors = deque(maxlen=8)
@@ -43,12 +44,12 @@ def parse_destination(value):
     return user, host
 
 
-def save_destination(user, host):
+def save_destination():
     file = NamedTemporaryFile(mode="w", encoding="utf-8", dir=DESTINATION.parent, delete=False)
     temporary = Path(file.name)
     try:
         with file:
-            file.write(f"{user}@{host}\n")
+            json.dump(current, file)
         os.replace(temporary, DESTINATION)
     finally:
         temporary.unlink(missing_ok=True)
@@ -57,11 +58,14 @@ def save_destination(user, host):
 def prepare_destination():
     try:
         saved = DESTINATION.read_text(encoding="utf-8")
-        current["user"], current["host"] = parse_destination(saved)
+        if saved.lstrip().startswith("{"):
+            current.update(validated(json.loads(saved)))
+        else:
+            current["user"], current["host"] = parse_destination(saved)
         return
     except FileNotFoundError:
         pass
-    except (OSError, ValueError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         print("Could not load the saved SSH destination.", file=sys.stderr)
 
     if not sys.stdin.isatty():
@@ -80,7 +84,7 @@ def prepare_destination():
             continue
         current.update(user=user, host=host)
         try:
-            save_destination(user, host)
+            save_destination()
         except OSError:
             print("Could not save the SSH destination. Using it for this session.", file=sys.stderr)
         return
@@ -92,42 +96,93 @@ def collect_errors(stream, errors):
             errors.append(line.decode("utf-8", errors="replace").strip())
 
 
+def validated(proposal):
+    user, host = parse_destination(f"{proposal['user']}@{proposal['host']}")
+    port, key = proposal["port"], proposal["key"]
+    if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535 or "\0" in key:
+        raise ValueError("Enter a valid SSH port and private key path.")
+    return {"host": host, "user": user, "port": port, "key": key}
+
+
+def connect(proposal):
+    global process, ssh_errors
+    stop()
+    ssh_errors = deque(maxlen=8)
+    try:
+        with socket.create_connection((DASHBOARD_HOST, DASHBOARD_PORT), timeout=0.25):
+            raise ValueError("Local port 3210 is already in use. Close the existing dashboard or tunnel first.")
+    except OSError:
+        pass
+    args = ["ssh", "-F", "/dev/null", "-N", "-T", "-o", "BatchMode=yes", "-o", "ForwardAgent=no",
+            "-o", "ExitOnForwardFailure=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8",
+            "-p", proposal["port"], "-l", proposal["user"], "-L", "127.0.0.1:3210:127.0.0.1:3210"]
+    if proposal["key"]:
+        args += ["-i", proposal["key"]]
+    process = subprocess.Popen([*args, "--", proposal["host"]], stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    threading.Thread(target=collect_errors, args=(process.stderr, ssh_errors), daemon=True).start()
+    current.update(proposal)
+
+
 def dashboard_status():
     if process is None:
-        return "Disconnected.", False
+        return "disconnected", "Disconnected."
     status = process.poll()
     if status is not None:
         details = "\n".join(ssh_errors.copy()).lower()
         if "permission denied" in details:
-            return "SSH authentication failed. Select your private key file or load it into ssh-agent.", False
+            return "failed", "SSH authentication failed. Select your private key file or load it into ssh-agent."
         if "host key verification failed" in details or "host identification has changed" in details:
-            return "SSH host verification failed. Verify the VPS host key before reconnecting.", False
-        return f"SSH exited with status {status}. Check the SSH details below and reconnect.", False
+            return "failed", "SSH host verification failed. Verify the VPS host key before reconnecting."
+        return "failed", f"SSH exited with status {status}. Check the SSH details and reconnect."
 
     connection = http.client.HTTPConnection(DASHBOARD_HOST, DASHBOARD_PORT, timeout=0.5)
     try:
+        connection.connect()
+    except OSError:
+        return "ssh", f"Opening the SSH tunnel to {current['user']}@{current['host']}…"
+    try:
         connection.request("GET", "/")
         response = connection.getresponse()
-        if response.status == 200 and b"<title>BUD</title>" in response.read(4096):
-            return "BUD is reachable through SSH.", True
+        if response.status == 200 and b"<title>BUD</title>" in response.read(4096) and process.poll() is None:
+            return "ready", "BUD is reachable through SSH. Opening the dashboard…"
         if response.status == 403:
-            return "The VPS web server rejected the request. Check BUD's configured origin and port.", False
-        return "Port 3210 responded, but the response was not the BUD dashboard.", False
+            return "dashboard", "BUD rejected the request. Check its configured web origin on the VPS."
+        return "dashboard", "The tunnel responded. Waiting for the BUD dashboard on VPS port 3210…"
     except (OSError, http.client.HTTPException):
         if any("connect failed" in line.lower() for line in ssh_errors.copy()):
-            return "SSH could not forward to the VPS dashboard. Check that BUD is listening on VPS port 3210.", False
-        return "Waiting for the BUD dashboard through SSH. Try Check connection in a moment.", False
+            return "dashboard", "SSH connected. Waiting for BUD to listen on VPS port 3210…"
+        return "dashboard", "SSH tunnel is open. Waiting for BUD to answer on VPS port 3210…"
     finally:
         connection.close()
 
 
-def wait_for_dashboard():
-    deadline = time.monotonic() + 2
-    while True:
-        status = dashboard_status()
-        if status[1] or process.poll() is not None or time.monotonic() >= deadline:
-            return status
-        time.sleep(0.15)
+CONNECT_SCRIPT = """
+const statusLine = document.getElementById("connection-status");
+const spinner = document.getElementById("spinner");
+const diagnostics = document.getElementById("ssh-details");
+const target = document.getElementById("dashboard");
+async function poll() {
+  try {
+    const response = await fetch("/status", {cache: "no-store"});
+    if (!response.ok) throw new Error();
+    const status = await response.json();
+    statusLine.textContent = status.message;
+    spinner.hidden = !["ssh", "dashboard", "ready"].includes(status.stage);
+    diagnostics.hidden = !status.details || status.stage === "ready";
+    diagnostics.querySelector("pre").textContent = status.details;
+    target.hidden = status.stage !== "ready";
+    if (status.stage === "ready") {
+      location.replace(target.href);
+      return;
+    }
+    if (spinner.hidden) return;
+  } catch {
+    statusLine.textContent = "Waiting for the local BUD connector to respond…";
+  }
+  setTimeout(poll, 800);
+}
+if (!spinner.hidden) poll();
+"""
 
 
 class ConnectionUI(BaseHTTPRequestHandler):
@@ -138,45 +193,71 @@ class ConnectionUI(BaseHTTPRequestHandler):
             # A browser can navigate away while SSH is still starting.
             self.close_connection = True
 
-    def answer(self, status, message="", dashboard=None):
+    def answer(self, status, message="", *, redirect=True):
         choices = "".join(
             f'<label>{label}<input name="{name}" value="{html.escape(current[name], quote=True)}"></label>'
             for name, label in [("host", "VPS address"), ("user", "SSH user"),
                                 ("port", "SSH port"), ("key", "Private key path (optional)")]
         )
-        connection_status, ready = dashboard if dashboard is not None else dashboard_status()
+        stage, connection_status = dashboard_status()
         diagnostics = html.escape("\n".join(ssh_errors.copy()))
-        details = f"<h2>SSH details</h2><pre>{diagnostics}</pre>" if diagnostics and not ready else ""
-        target = f'<a href="http://{DASHBOARD_HOST}:{DASHBOARD_PORT}/">Open BUD</a>' if ready else ""
-
-        page = f"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>BUD Connection</title>
+        spinner_hidden = "" if redirect and stage in {"ssh", "dashboard", "ready"} else "hidden"
+        details_hidden = "hidden" if not diagnostics or stage == "ready" else ""
+        target_hidden = "hidden" if stage != "ready" else ""
+        page = f"""<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width"><title>BUD Connection</title>
+<script defer src="/connect.js"></script>
 <style>
-body{{background:#151515;color:#eee;font:16px system-ui;margin:6vh auto;padding:0 18px;max-width:470px}}
+:root{{color-scheme:dark}}
+body{{background:#151515;color:#eee;font:15px system-ui;margin:6vh auto;padding:0 18px;max-width:470px}}
 form{{border:1px solid #555;padding:20px}}label{{display:block;margin:12px 0}}
 input{{display:block;width:100%;box-sizing:border-box}}input,button{{background:#252525;color:#eee;border:1px solid #777;padding:8px;font:inherit}}
 a{{color:#fff;margin-right:12px}}pre{{white-space:pre-wrap;overflow-wrap:anywhere}}
+[hidden]{{display:none!important}}
+.status{{display:flex;align-items:center;gap:10px;margin:16px 0}}
+#spinner{{flex:none;width:13px;height:13px;border:2px solid #505050;border-top-color:#fff;border-radius:50%;animation:spin .8s linear infinite}}
+@keyframes spin{{to{{transform:rotate(360deg)}}}}
+@media(prefers-reduced-motion:reduce){{#spinner{{animation:none}}}}
 </style>
 <h1>BUD</h1><p>Connect to your VPS over SSH.</p>
-<form method="post">{choices}<button name="action" value="connect">Connect</button>
+<form method="post" action="/">{choices}<button name="action" value="connect">Connect</button>
 <button name="action" value="disconnect">Disconnect</button></form>
-<p role="status">{html.escape(message or connection_status)}</p>
-{target}<a href="/">Check connection</a>
-{details}"""
+<div class="status" role="status"><span id="spinner" aria-hidden="true" {spinner_hidden}></span>
+<span id="connection-status">{html.escape(message or connection_status)}</span></div>
+<a id="dashboard" href="{DASHBOARD}" {target_hidden}>Open BUD</a><a href="/">Check connection</a>
+<details id="ssh-details" {details_hidden}><summary>SSH details</summary><pre>{diagnostics}</pre></details>
+</html>"""
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(page.encode())
 
     def do_GET(self):
-        if self.headers.get("Host") != HOST or self.path != "/":
+        if self.headers.get("Host") != HOST:
             return self.send_error(403)
-        self.answer(200)
+        if self.path == "/":
+            return self.answer(200)
+        if self.path == "/settings":
+            return self.answer(200, redirect=False)
+        if self.path == "/connect.js":
+            body, content_type = CONNECT_SCRIPT, "text/javascript; charset=utf-8"
+        elif self.path == "/status":
+            stage, message = dashboard_status()
+            body = json.dumps({"stage": stage, "message": message, "details": "\n".join(ssh_errors.copy())})
+            content_type = "application/json; charset=utf-8"
+        else:
+            return self.send_error(404)
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body.encode())
+
 
     def do_POST(self):
-        global process, ssh_errors
         if self.headers.get("Host") != HOST or self.headers.get("Origin") != ORIGIN or self.path != "/":
             return self.send_error(403)
         try:
@@ -191,38 +272,21 @@ a{{color:#fff;margin-right:12px}}pre{{white-space:pre-wrap;overflow-wrap:anywher
                 return self.answer(200, "Disconnected. Runs continue on the VPS.")
             if action != "connect":
                 raise ValueError()
-            proposal = {name: values[name][0].strip() for name in current}
-            host, user, port, key = (proposal[name] for name in current)
-            user, host = parse_destination(f"{user}@{host}")
-            if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535 or "\0" in key:
-                raise ValueError()
-            stop()
-            ssh_errors = deque(maxlen=8)
-            try:
-                with socket.create_connection((DASHBOARD_HOST, DASHBOARD_PORT), timeout=0.25):
-                    return self.answer(409, "Local port 3210 is already in use. Close the existing dashboard or tunnel first.")
-            except OSError:
-                pass
-            args = ["ssh", "-F", "/dev/null", "-N", "-T", "-o", "BatchMode=yes", "-o", "ForwardAgent=no",
-                    "-o", "ExitOnForwardFailure=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8",
-                    "-p", port, "-l", user, "-L", "127.0.0.1:3210:127.0.0.1:3210"]
-            if key:
-                args += ["-i", key]
-            process = subprocess.Popen([*args, "--", host], stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
-            threading.Thread(target=collect_errors, args=(process.stderr, ssh_errors), daemon=True).start()
-
-            current.update(proposal, user=user, host=host)
-            dashboard = wait_for_dashboard()
-            message = dashboard[0]
-            try:
-                save_destination(user, host)
-            except OSError:
-                message += " Could not save the SSH destination."
+            proposal = validated({name: values[name][0].strip() for name in current})
+            connect(proposal)
         except ConnectionError:
             raise
-        except (ValueError, KeyError, OSError):
-            return self.answer(400, "Check the VPS address, SSH user, port and local OpenSSH setup.")
-        self.answer(200, message, dashboard)
+        except ValueError as error:
+            return self.answer(400, str(error) or "Check the VPS address, SSH user and port.", redirect=False)
+        except (KeyError, OSError):
+            return self.answer(400, "Check the connection settings and local OpenSSH setup.", redirect=False)
+        try:
+            save_destination()
+        except OSError:
+            print("Could not save the SSH destination. Using it for this session.", file=sys.stderr)
+        self.send_response(303)
+        self.send_header("Location", "/")
+        self.end_headers()
 
 
 def stop():
@@ -242,6 +306,11 @@ if __name__ == "__main__":
     prepare_destination()
     try:
         with HTTPServer(("127.0.0.1", 3211), ConnectionUI) as server:
+            if current["host"]:
+                try:
+                    connect(current.copy())
+                except (ValueError, OSError) as error:
+                    print(f"Automatic SSH connection could not start: {error}", file=sys.stderr)
             print(f"BUD connection settings at {ORIGIN}", flush=True)
             server.serve_forever()
     finally:

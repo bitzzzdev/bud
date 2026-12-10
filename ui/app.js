@@ -7,6 +7,13 @@ let active = null;
 let stream;
 let shownStatus;
 let selection = 0;
+let interactive = false;
+let sending = false;
+const workStages = {
+  queued: "Waiting for the VPS worker…", planning: "Planning the run…",
+  working: "BUD is working…", delegated: "Waiting for BUD to start…",
+  interrupting: "Follow-up received. Switching at the next safe step…"
+};
 
 async function api(path, data) {
   const options = data === undefined ? {} : {
@@ -133,7 +140,7 @@ function renderModels(previous = el("model").value) {
   }
   if (matches.some(m => m.id === previous)) el("model").value = previous;
   el("catalog").textContent = matches.length + " of " + catalog.length + " models";
-  el("send").disabled = !el("model").value;
+  updateComposer();
 }
 
 el("provider").addEventListener("change", () => {
@@ -141,7 +148,7 @@ el("provider").addEventListener("change", () => {
   loadModels();
 });
 el("fetch").addEventListener("click", loadModels);
-el("model").addEventListener("change", () => { el("send").disabled = !el("model").value; });
+el("model").addEventListener("change", updateComposer);
 for (const control of ["search", "free", "tools"]) {
   el(control).addEventListener("input", () => renderModels());
 }
@@ -175,14 +182,43 @@ async function listRuns() {
   el("runs").replaceChildren(...buttons);
 }
 
+function sidebar(open) {
+  el("desk").classList.toggle("sidebar-open", open);
+  el("sidebar-toggle").setAttribute("aria-expanded", String(open));
+}
+el("sidebar-toggle").addEventListener("click", () => sidebar(!el("desk").classList.contains("sidebar-open")));
+el("pick-model").addEventListener("click", () => {
+  sidebar(true);
+  el("model-settings").open = true;
+  el("model").focus();
+});
+
+function updateComposer() {
+  const interrupt = active && ["planning", "working", "interrupting"].includes(shownStatus);
+  el("send").disabled = sending || (active ? !interactive : !el("model").value);
+  el("send").textContent = interrupt ? "Interrupt & send" : "↑";
+  el("send").setAttribute("aria-label", interrupt ? "Interrupt and send follow-up" : "Send message");
+  el("send").classList.toggle("interrupt", Boolean(interrupt));
+  el("prompt").placeholder = interrupt ? "Send BUD a suggestion or follow-up…" : active ? "Follow up with BUD…" : "Message BUD…";
+  el("pick-model").textContent = el("model").value || "Select model";
+}
+
 function setStatus(run) {
+  if (shownStatus !== run.status) {
+    el("work-label").textContent = workStages[run.status] || "";
+  }
   shownStatus = run.status;
+  interactive = run.interactive;
+  el("run-working").hidden = !workStages[run.status];
+  el("composer").hidden = !interactive;
+  updateComposer();
   el("context").textContent = [run.model, run.room, run.project, run.status.replaceAll("_", " ")].filter(Boolean).join(" · ");
   const pending = run.status === "waiting_approval" && ["codex", "bud"].includes(run.approval?.worker);
   el("approval").hidden = !pending;
   const native = run.approval?.worker === "bud";
   el("approval-question").textContent = native
-    ? "Allow BUD to edit this project and run isolated development checks?"
+    ? run.project ? "Allow BUD to edit this project and run isolated development checks?"
+      : "Allow BUD to work in a fresh workspace and run isolated development checks?"
     : "Approve this Codex task in a fresh VPS workspace?";
   el("approval-task").textContent = pending ? [
     run.approval.instruction,
@@ -206,29 +242,41 @@ async function viewRun(id) {
   stream?.close();
   const run = await api("runs/" + id);
   if (generation !== selection) return;
+  if (active !== id) el("prompt").value = "";
   active = id;
   const url = new URL(location.href);
   url.searchParams.set("run", id);
   history.replaceState(null, "", url);
   el("title").textContent = "Run activity";
-  el("composer").hidden = true;
+  shownStatus = null;
+  el("desk").classList.remove("new-chat");
+  sidebar(false);
+  el("welcome").hidden = true;
+  el("run-options").hidden = true;
+  for (const field of el("run-options").querySelectorAll("input")) field.disabled = true;
+  el("pick-model").hidden = true;
+  el("thread").hidden = false;
   el("thread").replaceChildren();
   entry("Your prompt", run.prompt, "user");
   setStatus(run);
   notice("");
   const events = new EventSource("/api/runs/" + id + "/events");
   stream = events;
-  const stateEvents = new Set(["queued", "planning", "working", "delegation", "approved", "paused", "resumed", "delegated", "answer", "completed", "failed", "interrupted", "cancelled"]);
+  const stateEvents = new Set(["queued", "planning", "working", "delegation", "approved", "paused", "resumed", "delegated", "answer", "completed", "failed", "interrupted", "cancelled", "owner"]);
   events.onmessage = (message) => {
     if (generation !== selection) return;
     const event = JSON.parse(message.data);
-    const label = {commander:"BUD · Plan", supervisor:"Supervisor", progress:"Progress", blocked:"Action blocked", answer:"BUD · Result"}[event.kind];
-    entry(label || event.kind.replaceAll("_", " "), event.body, event.kind);
+    if (shownStatus === "working" && ["phase", "tool"].includes(event.kind)) {
+      el("work-label").textContent = event.body;
+    }
+    if (event.kind !== "phase") {
+      const label = {commander:"BUD · Plan", supervisor:"Supervisor", progress:"BUD · Progress", blocked:"Action blocked", answer:"BUD · Result", delegation:"Approval requested", owner:"Your follow-up", tool:"Tool call"}[event.kind];
+      entry(label || event.kind.replaceAll("_", " "), event.body, event.kind === "owner" ? "user" : event.kind);
+    }
     if (event.kind === "blocked" && setup.native) loadReview().catch(() => {});
     if (stateEvents.has(event.kind)) {
       refreshState(id, generation).catch(error => notice(error.message));
     }
-    if (["answer", "completed", "failed", "interrupted", "cancelled"].includes(event.kind)) events.close();
   };
   events.onopen = () => { if (generation === selection) notice(""); };
   events.onerror = () => {
@@ -248,8 +296,17 @@ function newRun(clearUrl = true) {
     url.searchParams.delete("run");
     history.replaceState(null, "", url);
   }
-  el("title").textContent = "New run";
-  el("context").textContent = [setup.native ? "BUD coding tools available" : "", setup.codex ? "Codex available" : "", setup.openai ? "OpenAI worker available" : ""].filter(Boolean).join(" · ") || "Commander chat";
+  shownStatus = null;
+  el("prompt").value = "";
+  el("desk").classList.add("new-chat");
+  sidebar(false);
+  el("title").textContent = "New chat";
+  el("context").textContent = "";
+  el("welcome").hidden = false;
+  el("pick-model").hidden = false;
+  el("run-options").hidden = false;
+  for (const field of el("run-options").querySelectorAll("input")) field.disabled = false;
+  el("run-working").hidden = true;
   el("approval").hidden = true;
   el("resume").hidden = true;
   el("resume-note").hidden = true;
@@ -257,7 +314,8 @@ function newRun(clearUrl = true) {
   el("cancel").hidden = true;
   el("composer").hidden = false;
   el("thread").replaceChildren();
-  entry("Commander", "Submit a task to run on the VPS. Reopen it from Recent runs on any signed-in device.");
+  el("thread").hidden = true;
+  updateComposer();
   notice("");
 }
 
@@ -268,17 +326,33 @@ el("new").addEventListener("click", () => {
 el("refresh").addEventListener("click", () => listRuns().catch(error => notice(error.message)));
 el("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
-  el("send").disabled = true;
+  const prompt = el("prompt").value.trim();
+  if (!prompt) return;
+  const idBeforeSend = active;
+  const generation = selection;
+  sending = true;
+  updateComposer();
   try {
+    if (idBeforeSend) {
+      await api("runs/" + idBeforeSend + "/followup", {message: prompt});
+      if (generation === selection) {
+        el("prompt").value = "";
+        await refreshState(idBeforeSend, generation);
+      }
+      return;
+    }
     const {id} = await api("runs", {
       provider: el("provider").value, model: el("model").value, project: el("project").value, room: el("run-room").value, artifact: el("artifact-url").value || el("artifact-sha").value ? {url:el("artifact-url").value, sha256:el("artifact-sha").value} : null, prompt: el("prompt").value
     });
-    el("prompt").value = "";
-    await viewRun(id);
+    if (generation === selection) {
+      el("prompt").value = "";
+      await viewRun(id);
+    }
   } catch (error) {
     notice(error.message);
   } finally {
-    el("send").disabled = !el("model").value;
+    sending = false;
+    updateComposer();
   }
 });
 for (const decision of ["approve", "decline", "cancel", "resume"]) {

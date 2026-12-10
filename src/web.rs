@@ -166,6 +166,7 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/runs/{id}", get(detail))
         .route("/api/runs/{id}/events", get(events))
         .route("/api/runs/{id}/decision", post(decide))
+        .route("/api/runs/{id}/followup", post(followup))
         .route("/api/settings", get(get_settings).post(set_preferences))
         .route("/api/settings/{provider}", post(save_provider))
         .route(
@@ -454,6 +455,7 @@ async fn detail(State(web): State<Web>, Path(id): Path<String>) -> Api {
     let mut details = db::run(row);
     details["artifact"] = json!(artifact);
     details["project"] = json!(project);
+    details["interactive"] = json!(task.as_ref().is_none_or(|task| task["worker"] == "bud"));
     details["room"] = json!(row_room);
     if details["status"] == "waiting_approval" {
         details["approval"] = task.unwrap_or(Value::Null);
@@ -575,7 +577,7 @@ async fn decide(
         }
         Decision::Cancel => {
             let count=db.execute(
-                "WITH changed AS (UPDATE runs SET status='cancelled' WHERE id=$1 AND status IN ('queued','planning','delegated','working','waiting_approval','paused') RETURNING id)
+                "WITH changed AS (UPDATE runs SET status='cancelled' WHERE id=$1 AND status IN ('queued','planning','delegated','working','waiting_approval','paused','interrupting') RETURNING id)
                  INSERT INTO events (run_id,kind,body) SELECT id,'cancelled','Cancellation requested. Completed actions remain recorded.' FROM changed",
                 &[&id]
             ).await.map_err(unavailable)?;
@@ -586,6 +588,46 @@ async fn decide(
         return Err(error(
             StatusCode::CONFLICT,
             "Run is no longer in a state that accepts this decision",
+        ));
+    }
+    Ok(Json(json!({"updated":true})))
+}
+
+#[derive(Deserialize)]
+struct Followup {
+    message: String,
+}
+
+async fn followup(
+    State(web): State<Web>,
+    Path(id): Path<String>,
+    Json(input): Json<Followup>,
+) -> Api {
+    let message = input.message.trim();
+    if message.is_empty() || message.len() > 24_000 || message.contains('\0') {
+        return Err(invalid("Enter a follow-up within 24,000 bytes"));
+    }
+    let count=web.app.db.execute(
+        "WITH changed AS (
+            UPDATE runs SET status=CASE
+                WHEN status='working' THEN 'interrupting'
+                WHEN status IN ('paused','completed','failed','interrupted','cancelled') AND task->>'worker'='bud' THEN 'delegated'
+                WHEN status IN ('planning','paused','completed','failed','interrupted','cancelled') THEN 'queued'
+                ELSE status END
+            WHERE id=$1 AND (task IS NULL OR task->>'worker'='bud')
+            RETURNING id,status
+         ), reset AS (
+            UPDATE native_checkpoints SET pending=false,state=state || jsonb_build_object(
+                'activity',CASE WHEN pending THEN 'A tool may have been interrupted. Inspect the project before continuing.' ELSE state->>'activity' END,
+                'changed',pending OR COALESCE((state->>'changed')::boolean,false))
+            WHERE run_id IN (SELECT id FROM changed WHERE status='delegated')
+         ) INSERT INTO events(run_id,kind,body) SELECT id,'owner',$2 FROM changed",
+        &[&id,&message],
+    ).await.map_err(unavailable)?;
+    if count == 0 {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "Start a new BUD run to follow up on this legacy delegation",
         ));
     }
     Ok(Json(json!({"updated":true})))

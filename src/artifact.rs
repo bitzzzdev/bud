@@ -55,6 +55,12 @@ impl Artifact {
             ));
         }
         let file = workspace.join("artifact.download");
+        // A previous download may have been cancelled before verification.
+        match tokio::fs::remove_file(&file).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err("Cannot clean up the incomplete artifact".into()),
+        }
         let mut output = tokio::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -83,17 +89,16 @@ impl Artifact {
         }
         drop(output);
         let executable = workspace.join("artifact");
-        tokio::fs::rename(file, &executable)
-            .await
-            .map_err(|_| "Cannot stage verified artifact")?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            tokio::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))
+            tokio::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700))
                 .await
                 .map_err(|_| "Cannot mark artifact executable")?;
         }
-        Ok(())
+        tokio::fs::rename(file, executable)
+            .await
+            .map_err(|_| "Cannot stage verified artifact")
     }
 }
 

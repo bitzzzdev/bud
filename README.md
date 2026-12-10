@@ -63,3 +63,24 @@ Generate a 32-byte key with `openssl rand -hex 32` and set the same `BUD_SETTING
 Set `project_root` to a dedicated VPS directory for projects. Add a named project such as `ATY`, then enter that relative path when submitting a BUD run. The approved Codex worker mounts it read-only at `/project` and can build or test copies in `/workspace`. Keep credentials outside these source trees. The workspace can start with a verified artifact staged inside the named project. For this repository, download the exact GitHub Actions artifact using `gh run download` and check `sha256sum -c bud.sha256` before staging it. Installing a system-wide binary remains an operator action.
 
 For GUI testing of copied or staged apps, install `xvfb`, `xauth`, and the required browser or desktop test tools on the VPS and enable `desktop = true` in the Codex configuration. BUD starts each Codex run with a separate virtual display, where the worker can run suitable UI test tools for clicking and dragging. GPU-dependent apps or tools requiring network access need a separately configured test environment. The timeline shows the command, captured output and any progress messages the worker emits.
+
+## Setup scripts
+
+From a BUD checkout or extracted source archive, run `./setup-vps.sh` on the
+Linux VPS as the user who will run BUD. Install Docker with Compose, tmux,
+OpenSSL, curl, Python 3, and the standard Linux tar and checksum tools first.
+If a matching GitHub Release asset is available, the script uses GitHub CLI
+authentication or HTTPS and verifies the SHA-256 before installing. Otherwise
+it builds the requested tag or checkout with stable Rust and Cargo. Set
+`BUD_VERSION=v0.2.0` to pin a tag and `BUD_HOME` to select the private
+installation directory. The first run prompts for your email and password.
+It preserves configuration and generated encryption credentials on reruns.
+The web and worker processes run under tmux. The PostgreSQL container uses a
+persistent volume. Use the systemd deployment above for startup after reboot.
+
+Run `./setup-client.sh` on the laptop or in Termux. It installs the Python
+SSH connector for your user and starts its connection page at
+`http://127.0.0.1:3211`. Use `--install-only` to skip starting the page.
+The client requires Python 3 and OpenSSH. Set `BUD_REF` to pin the remote script
+ref when running the installer outside a checkout. Verify the VPS host key
+in OpenSSH before connecting.

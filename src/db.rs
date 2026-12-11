@@ -40,13 +40,14 @@ pub async fn transition(
     Ok(count == 1)
 }
 
-pub const RUN_FIELDS: &str = "id,status,provider,model,prompt,created_at::text";
+pub const RUN_FIELDS: &str = "id,status,provider,model,prompt,name,created_at::text";
 
 pub fn run(row: Row) -> Value {
     json!({
         "id":row.get::<_,String>(0),"status":row.get::<_,String>(1),
         "provider":row.get::<_,String>(2),"model":row.get::<_,String>(3),
-        "prompt":row.get::<_,String>(4),"created":row.get::<_,String>(5)
+        "prompt":row.get::<_,String>(4),"name":row.get::<_,String>(5),
+        "created":row.get::<_,String>(6)
     })
 }
 

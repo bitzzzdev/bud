@@ -130,6 +130,8 @@ CREATE INDEX IF NOT EXISTS run_collaborators_queue ON run_collaborators(status, 
 CREATE INDEX IF NOT EXISTS run_collaborators_run ON run_collaborators(run_id, id);
 
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS effort text NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS name text NOT NULL DEFAULT '';
+
 CREATE TABLE IF NOT EXISTS custom_providers (
     id text PRIMARY KEY REFERENCES provider_settings(id) ON DELETE CASCADE,
     name text NOT NULL,

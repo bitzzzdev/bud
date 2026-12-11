@@ -11,7 +11,7 @@ use axum::{
         Html, IntoResponse, Response, Sse,
         sse::{Event, KeepAlive},
     },
-    routing::{get, post},
+    routing::{delete, get, patch, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -186,6 +186,8 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/runs/{id}/decision", post(decide))
         .route("/api/runs/{id}/followup", post(followup))
         .route("/api/runs/{id}/collaborators", post(add_collaborator))
+        .route("/api/runs/{id}/rename", patch(rename_run))
+        .route("/api/runs/{id}", delete(delete_run))
         .route(
             "/api/project-policy",
             get(project_policy).post(save_project_policy),
@@ -558,10 +560,10 @@ async fn detail(State(web): State<Web>, Path(id): Path<String>) -> Api {
         .await
         .map_err(unavailable)?
         .ok_or(error(StatusCode::NOT_FOUND, "Run not found"))?;
-    let task: Option<Value> = row.get(6);
-    let project: String = row.get(7);
-    let artifact: Option<Value> = row.get(8);
-    let row_room: String = row.get(9);
+    let task: Option<Value> = row.get(7);
+    let project: String = row.get(8);
+    let artifact: Option<Value> = row.get(9);
+    let row_room: String = row.get(10);
     let mut details = db::run(row);
     details["artifact"] = json!(artifact);
     details["project"] = json!(project);
@@ -701,6 +703,81 @@ async fn decide(
         ));
     }
     Ok(Json(json!({"updated":true})))
+}
+
+#[derive(Deserialize)]
+struct RenameRequest {
+    name: String,
+}
+
+async fn rename_run(
+    State(web): State<Web>,
+    Path(id): Path<String>,
+    Json(input): Json<RenameRequest>,
+) -> Api {
+    let name = input.name.trim();
+    if name.is_empty() || name.len() > 160 || name.contains(' ') {
+        return Err(invalid("Enter a session name within 160 bytes"));
+    }
+    let count = web
+        .app
+        .db
+        .execute(
+            "UPDATE runs SET name=$2 WHERE id=$1 AND status NOT IN ('working','planning','interrupting') RETURNING id",
+            &[&id, &name],
+        )
+        .await
+        .map_err(unavailable)?;
+    if count == 0 {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "Only terminal sessions can be renamed. Wait for the run to finish, or cancel it first.",
+        ));
+    }
+    db::event(
+        &web.app.db,
+        &id,
+        "owner",
+        &format!("Session renamed to '{name}'"),
+    )
+    .await
+    .map_err(unavailable)?;
+    Ok(Json(json!({"updated":true})))
+}
+
+async fn delete_run(State(web): State<Web>, Path(id): Path<String>) -> Api {
+    let status: Option<String> = web
+        .app
+        .db
+        .query_opt("SELECT status FROM runs WHERE id=$1", &[&id])
+        .await
+        .map_err(unavailable)?
+        .map(|row| row.get(0));
+    let Some(status) = status else {
+        return Err(error(StatusCode::NOT_FOUND, "Session not found"));
+    };
+    if !matches!(
+        status.as_str(),
+        "completed" | "failed" | "cancelled" | "interrupted"
+    ) {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "Only terminal sessions can be deleted. Finish, cancel, or interrupt the run first.",
+        ));
+    }
+    let count = web
+        .app
+        .db
+        .execute("DELETE FROM runs WHERE id=$1 RETURNING id", &[&id])
+        .await
+        .map_err(unavailable)?;
+    if count == 0 {
+        return Err(error(StatusCode::NOT_FOUND, "Session not found"));
+    }
+    db::event(&web.app.db, &id, "owner", "Session deleted")
+        .await
+        .map_err(unavailable)?;
+    Ok(Json(json!({"deleted":true})))
 }
 
 #[derive(Deserialize)]

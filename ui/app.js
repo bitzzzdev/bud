@@ -230,7 +230,7 @@ function setStatus(run) {
   (interactive ? document.querySelector(".composer-controls") : document.querySelector(".run-actions")).append(el("cancel"));
   if (interactive) document.querySelector(".composer-controls").append(el("send"));
   updateComposer();
-  el("context").textContent = [run.model, run.room, run.project, run.status.replaceAll("_", " ")].filter(Boolean).join(" · ");
+  el("context").textContent = [run.name, run.model, run.room, run.project, run.status.replaceAll("_", " ")].filter(Boolean).join(" · ");
   const pending = run.status === "waiting_approval" && ["codex", "bud"].includes(run.approval?.worker);
   el("approval").hidden = !pending;
   const native = run.approval?.worker === "bud";
@@ -246,6 +246,11 @@ function setStatus(run) {
   el("resume").hidden = run.status !== "paused";
   el("resume-note").hidden = run.status !== "paused";
   el("cancel").hidden = terminal.has(run.status) || run.status === "waiting_approval";
+  const done = terminal.has(run.status);
+  el("rename").hidden = !done;
+  el("rename-input").hidden = !done;
+  el("delete-run").hidden = !done;
+  if (done) el("rename-input").value = run.name || run.prompt.slice(0, 60);
 }
 async function refreshState(id, generation) {
   const run = await api("runs/" + id);
@@ -408,6 +413,52 @@ for (const decision of ["approve", "decline", "cancel", "resume"]) {
     }
   });
 }
+
+el("rename").addEventListener("click", async () => {
+  if (!active) return;
+  const id = active;
+  const name = el("rename-input").value.trim();
+  if (!name) return;
+  el("rename").disabled = true;
+  try {
+    await api("runs/" + id + "/rename", {method: "PATCH", body: JSON.stringify({name})});
+    el("rename-input").value = name;
+    await refreshState(id, selection);
+  } catch (error) {
+    notice(error.message);
+  } finally {
+    el("rename").disabled = false;
+  }
+});
+
+el("delete-run").addEventListener("click", async () => {
+  if (!active || !confirm("Delete this session? This cannot be undone.")) return;
+  const id = active;
+  el("delete-run").disabled = true;
+  try {
+    await api("runs/" + id, {method: "DELETE"});
+    active = null;
+    el("prompt").value = "";
+    el("thread").replaceChildren();
+    el("thread").hidden = true;
+    el("welcome").hidden = false;
+    el("starters").hidden = false;
+    el("run-options").hidden = false;
+    el("pick-model").hidden = false;
+    for (const field of el("run-options").querySelectorAll("input")) field.disabled = false;
+    el("resume").hidden = true;
+    el("resume-note").hidden = true;
+    el("cancel").hidden = true;
+    el("rename").hidden = true;
+    el("rename-input").hidden = true;
+    el("delete-run").hidden = true;
+    await listRuns();
+  } catch (error) {
+    notice(error.message);
+  } finally {
+    el("delete-run").disabled = false;
+  }
+});
 
 function setProviders(settings, preferred = settings.provider) {
   providerOptions = settings.providers;

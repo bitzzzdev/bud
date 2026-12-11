@@ -56,6 +56,8 @@ async function signedIn() {
   el("desk").hidden = false;
   setProviders(settings);
   el("project-field").hidden = !settings.projects;
+  el("opencode-skill-picker").hidden = !setup.opencode;
+  el("opencode-config").hidden = !setup.opencode;
   el("browse-workspace").hidden = !settings.projects;
   el("free").checked = el("provider").value === "kilo" && !settings.model;
   newRun(false);
@@ -340,6 +342,7 @@ function newRun(clearUrl = true) {
   selection++;
   active = null;
   draftTeam = [];
+  clearOpenCodeSkills();
   renderDraftTeam();
   stream?.close();
   if (clearUrl) {
@@ -398,7 +401,7 @@ el("composer").addEventListener("submit", async (event) => {
       return;
     }
     const {id} = await api("runs", {
-      provider: el("provider").value, model: el("model").value, project: el("project").value, room: el("run-room").value, artifact: el("artifact-url").value || el("artifact-sha").value ? {url:el("artifact-url").value, sha256:el("artifact-sha").value} : null, prompt: el("prompt").value, collaborators:draftTeam, effort:el("effort").value
+      provider: el("provider").value, model: el("model").value, project: el("project").value, room: el("run-room").value, artifact: el("artifact-url").value || el("artifact-sha").value ? {url:el("artifact-url").value, sha256:el("artifact-sha").value} : null, prompt: el("prompt").value, collaborators:draftTeam, effort:el("effort").value, opencode_skills:Array.from(el("opencode-skills").selectedOptions, option => option.value)
     });
     if (generation === selection) {
       el("prompt").value = "";
@@ -569,6 +572,25 @@ setInterval(() => {
   if (!document.hidden) refreshPermissions();
   if (!document.hidden && !el("desk").hidden) listRuns().catch(() => {});
 }, 5000);
+
+el("fetch-opencode-skills").addEventListener("click", async () => {
+  const path=el("project").value;
+  const status=el("opencode-skill-status");
+  el("opencode-skills").replaceChildren();
+  status.textContent="Loading skills…";
+  try {
+    const {skills}=await api("opencode/skills?"+new URLSearchParams({project:path}));
+    if(path!==el("project").value)return;
+    el("opencode-skills").replaceChildren(...skills.map(skill=>new Option(skill.name,skill.id)));
+    status.textContent=skills.length ? "Select skills to attach to this run." : "No skills found for this project.";
+  } catch(error) { status.textContent=error.message; }
+});
+function clearOpenCodeSkills() {
+  el("opencode-skills").replaceChildren();
+  el("opencode-skill-status").textContent="";
+}
+el("project").addEventListener("input",clearOpenCodeSkills);
+el("select-workspace").addEventListener("click",clearOpenCodeSkills);
 
 signedIn().catch(error => {
   signedOut();

@@ -94,6 +94,7 @@ with tempfile.TemporaryDirectory(prefix="bud-opencode-") as temp:
     project = projects / "app"
     project.mkdir(parents=True)
     (project / "fixture.txt").write_text(SENTINEL + "\n")
+    (root / "config" / "opencode").mkdir(parents=True)
     model = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
     threading.Thread(target=model.serve_forever, daemon=True).start()
     model_url = f"http://127.0.0.1:{model.server_port}/v1"
@@ -161,7 +162,10 @@ base="{model_url}"
         except HTTPError as e:
             assert e.code == 401
         call(client, bud_url, "/api/login", {"email": "fixture@example.test", "password": password})
-        record = call(client, bud_url, "/api/runs", {"provider": "fixture", "model": MODEL,
+        from urllib.parse import urlencode
+        skills = call(client, bud_url, "/api/opencode/skills?" + urlencode({"project": str(project)}))["skills"]
+        assert any(item["id"] == "opencode" for item in skills), skills
+        record = call(client, bud_url, "/api/runs", {"opencode_skills": ["opencode"], "provider": "fixture", "model": MODEL,
                       "prompt": "Reply with the fixture confirmation.", "project": str(project)})
         run = f"/api/runs/{record['id']}"
         wait(lambda: call(client, bud_url, run)["status"] == "waiting_approval")
@@ -182,6 +186,7 @@ base="{model_url}"
         session_id = sessions[0]["id"]
         history_path = f"/api/session/{session_id}/message"
         history = call(client, runtime_url, history_path, basic=True)["data"]
+        assert any(skill["id"] == "opencode" for item in history if item.get("type") == "user" for skill in item.get("skills", []))
         assert any(part.get("text") == ANSWER for item in history for part in item.get("content", [])), history
         other = projects / "other"
         nested = project / "nested"

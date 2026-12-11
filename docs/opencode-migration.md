@@ -75,13 +75,18 @@ One local fixture run measured **307,588 KiB combined RSS** for the BUD and Open
 
 See [OpenCode’s MIT license](OPENCODE-LICENSE.txt). BUD currently installs the unmodified upstream executable.
 
-## Updating the runtime and retaining its source
+## Maintain the BUD copy of OpenCode
 
-[`opencode.lock`](../opencode.lock) records the upstream release tag and its exact Git commit. BUD's runtime client, installer and integration test all read the version from this file. The HTTP transport and version check live in `src/opencode/client.rs`. Session and permission integration live in `src/opencode/mod.rs`.
+The [`opencode-source` branch](https://github.com/bitzzzdev/bud/tree/opencode-source) contains the complete OpenCode v2.5.1 source tree, including its MIT license. It starts from the exact upstream Git tree `8b1dd24541dbd1f9e82efed1aa6778fb265bf5de`. Its history starts at BUD's import commit. Future changes belong on this branch and are selected manually.
 
-1. On the `opencode-runtime` branch, run `bash tools/archive-opencode.sh vX.Y.Z prepare` with the desired stable tag. This fetches the tagged Git source, archives that exact tree with its license, and writes the candidate lock only after the source is saved. Set `BUD_OPENCODE_SOURCE_DIR` to place the archive on backed-up storage. The default is under `~/.local/share/bud/opencode-sources`.
-2. Commit the lock change and run the BUD CI workflow. Run the existing browser and real OpenCode integration tests before deploying. Compatible releases need only the lock change. If upstream changes the API, update the OpenCode adapter and extend the integration test.
-3. A successful push on `opencode-runtime` publishes the source snapshot, lock and checksums as a BUD prerelease named `opencode-source-vX.Y.Z`. It does not take the place of the latest BUD binary release. The workflow refuses a conflicting pin for a previously archived tag.
-4. Keep a second copy of these three assets outside GitHub. To recover the pinned source from a copy, run `sha256sum -c SOURCE-SHA256SUMS` beside the archive and extract the tarball. The snapshot contains the tagged source tree and upstream license. Restoring Git history, package registries or build toolchains requires separate backups.
+```bash
+git clone --single-branch --branch opencode-source https://github.com/bitzzzdev/bud.git bud-opencode-source
+cd bud-opencode-source
+bun install --frozen-lockfile
+cd packages/cli
+OPENCODE_VERSION=2.5.1 bun run build --single
+```
 
-Re-run `bash tools/archive-opencode.sh` to archive the currently pinned version without changing the lock.
+Use the Bun version specified by `package.json`. The pinned release's build script places the executable under `packages/cli/dist/<target>/bin/opencode`. Set the same runtime version in the first line of BUD's `opencode.lock` if you deliberately change the version. Put the selected BUD-owned source commit in its third line and rerun the real-runtime smoke test with `OPENCODE_BINARY` pointing at your build. The original upstream commit in the second line records the import's provenance. `tools/archive-opencode.sh` can archive the selected BUD-owned commit for an offline backup. The upstream installer remains available to install the original v2.5.1 baseline.
+
+In the BUD dashboard, choose an OpenCode project and open **Project & attachments → Tag OpenCode skills** to attach discovered skills. **Settings → OpenCode runtime** applies global patches supported by v2.5.1's configuration API. This covers shell selection, agent model defaults, and the MCP apps and environment secrets flags. Other settings use OpenCode's configuration files and native interfaces.

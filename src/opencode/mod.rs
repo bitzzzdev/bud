@@ -187,11 +187,18 @@ pub async fn run(
     if !still_working {
         return Err("Run is no longer active".into());
     }
+    let skills: Vec<String> = app
+        .db
+        .query_one("SELECT opencode_skills FROM runs WHERE id=$1", &[&id])
+        .await
+        .map_err(|_| "Could not load OpenCode skill attachments")?
+        .get(0);
+    let skills: Vec<_> = skills.into_iter().map(|id| json!({"id":id})).collect();
     request(
         app,
         reqwest::Method::POST,
         &format!("{path}/prompt"),
-        Some(json!({"id":durable_id,"text":text})),
+        Some(json!({"id":durable_id,"text":text,"skills":skills})),
     )
     .await?;
     let _ = crate::db::event(&app.db, id, "phase", "OpenCode is running the session.").await;
@@ -311,4 +318,32 @@ fn current_turn<'a>(rows: &'a [Value], prompt: &str) -> Option<&'a [Value]> {
     rows.iter()
         .position(|message| message["id"] == prompt)
         .map(|index| &rows[..index])
+}
+
+pub async fn skills(app: &App, path: &str) -> Result<Value, String> {
+    let directory = project(app, path)?.ok_or("Choose a project in the OpenCode workspace")?;
+    let query = reqwest::Url::parse_with_params(
+        "http://127.0.0.1/api/skill",
+        [("location[directory]", directory.to_string_lossy())],
+    )
+    .map_err(|_| "Invalid workspace directory")?;
+    let endpoint = format!("/api/skill?{}", query.query().unwrap_or_default());
+    let result = read(request(app, reqwest::Method::GET, &endpoint, None).await?).await?;
+    let skills = result["data"]
+        .as_array()
+        .ok_or("OpenCode did not return a skill list")?;
+    Ok(
+        json!({"skills":skills.iter().map(|item|json!({"id":item["id"],"name":item["name"],"description":item["description"]})).collect::<Vec<_>>()}),
+    )
+}
+
+pub async fn configure(app: &App, patch: Value) -> Result<(), String> {
+    request(
+        app,
+        reqwest::Method::PATCH,
+        "/api/experimental/config",
+        Some(patch),
+    )
+    .await?;
+    Ok(())
 }

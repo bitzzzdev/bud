@@ -44,34 +44,3 @@ jobs:
           path: |
             target/release/bud
             target/release/bud.sha256
-  retain-opencode-source:
-    concurrency:
-      group: opencode-source-retention
-      cancel-in-progress: false
-    needs: verify
-    if: github.event_name == 'push' && github.ref_name == 'opencode-runtime'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - name: Publish the source snapshot for the verified OpenCode pin
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          read -r upstream_tag < opencode.lock
-          [[ "$upstream_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          source_tag="opencode-source-$upstream_tag"
-          export BUD_OPENCODE_SOURCE_DIR="$RUNNER_TEMP/opencode-sources"
-          if gh release view "$source_tag" >/dev/null 2>&1; then
-            gh release download "$source_tag" --pattern opencode.lock --dir "$RUNNER_TEMP/opencode-pin"
-            cmp opencode.lock "$RUNNER_TEMP/opencode-pin/opencode.lock"
-            exit 0
-          fi
-          bash tools/archive-opencode.sh
-          source_dir="$BUD_OPENCODE_SOURCE_DIR/$upstream_tag"
-          gh release create "$source_tag" --target "$GITHUB_SHA" --prerelease \
-            --title "OpenCode $upstream_tag source snapshot" \
-            --notes "Verified upstream source pinned by BUD. The source archive includes the upstream MIT license." \
-            "$source_dir/opencode-$upstream_tag-source.tar.gz" "$source_dir/opencode.lock" "$source_dir/SOURCE-SHA256SUMS"

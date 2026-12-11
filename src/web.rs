@@ -192,6 +192,8 @@ pub async fn serve(
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/setup", get(setup))
+        .route("/api/opencode/skills", get(opencode_skills))
+        .route("/api/opencode/config", post(configure_opencode))
         .route("/api/models/{provider}", get(models))
         .route("/api/runs", get(runs).post(create))
         .route("/api/runs/{id}", get(detail))
@@ -408,7 +410,7 @@ async fn setup(State(web): State<Web>) -> Json<Value> {
     let config = &web.app.config;
     Json(json!({
         "providers":config.providers.iter().map(|p|json!({"id":p.id,"name":p.name})).collect::<Vec<_>>(),
-        "terminal":crate::terminal::available(&web.app),"native":config.native.is_some(),"codex":config.codex.is_some(),"openai":config.openai_worker.is_some()
+        "opencode":config.opencode.is_some(),"terminal":crate::terminal::available(&web.app),"native":config.native.is_some(),"codex":config.codex.is_some(),"openai":config.openai_worker.is_some()
     }))
 }
 
@@ -487,6 +489,8 @@ struct Create {
     collaborators: Vec<Collaborator>,
     #[serde(default)]
     effort: String,
+    #[serde(default)]
+    opencode_skills: Vec<String>,
 }
 
 async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
@@ -529,6 +533,33 @@ async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
         .as_deref()
         .and_then(std::path::Path::to_str)
         .unwrap_or("");
+    if !input.opencode_skills.is_empty() {
+        if input.artifact.is_some()
+            || input.opencode_skills.len() > 32
+            || input.opencode_skills.iter().any(|item| {
+                item.is_empty() || item.len() > 255 || item.chars().any(char::is_control)
+            })
+        {
+            return Err(invalid(
+                "Select up to 32 OpenCode skills for a run without an artifact",
+            ));
+        }
+        let catalog = crate::opencode::skills(&web.app, project)
+            .await
+            .map_err(|message| invalid(&message))?;
+        let available = catalog["skills"]
+            .as_array()
+            .ok_or(invalid("OpenCode skills are unavailable"))?;
+        if !input
+            .opencode_skills
+            .iter()
+            .all(|id| available.iter().any(|item| item["id"] == *id))
+        {
+            return Err(invalid(
+                "One of the selected skills is unavailable in this project",
+            ));
+        }
+    }
     if let Some(artifact) = &input.artifact {
         artifact.validate().map_err(invalid)?;
     }
@@ -552,7 +583,7 @@ async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
     let artifact = input.artifact.map(|artifact| json!(artifact));
     let id = Uuid::new_v4().to_string();
     web.app.db.execute(
-        "WITH added AS (INSERT INTO runs (id,status,provider,model,prompt,project,artifact,room,effort) VALUES ($1,'queued',$2,$3,$4,$5,$6,$7,$9) RETURNING id)
+        "WITH added AS (INSERT INTO runs (id,status,provider,model,prompt,project,artifact,room,effort,opencode_skills) VALUES ($1,'queued',$2,$3,$4,$5,$6,$7,$9,$10) RETURNING id)
          , remembered AS (
             INSERT INTO preferences (singleton,provider,model)
             SELECT true,$2,$3 FROM added
@@ -566,7 +597,7 @@ async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
          INSERT INTO events (run_id,kind,body)
          SELECT id,'queued','Run queued on the VPS' FROM added UNION ALL
          SELECT run_id,'collaborator',name || ' · Assigned: ' || objective FROM team",
-        &[&id,&input.provider,&model,&prompt,&project,&artifact,&input.room.trim(),&collaborators,&input.effort]
+        &[&id,&input.provider,&model,&prompt,&project,&artifact,&input.room.trim(),&collaborators,&input.effort,&input.opencode_skills]
     ).await.map_err(unavailable)?;
     Ok(Json(json!({"id":id})))
 }
@@ -1194,4 +1225,50 @@ async fn opencode_reply(
 
 async fn capabilities(State(web): State<Web>) -> Json<Value> {
     Json(json!({"web":web.dashboard,"tui":web.tui}))
+}
+
+#[derive(Deserialize)]
+struct SkillLocation {
+    project: String,
+}
+
+async fn opencode_skills(State(web): State<Web>, Query(input): Query<SkillLocation>) -> Api {
+    crate::opencode::skills(&web.app, &input.project)
+        .await
+        .map(Json)
+        .map_err(|message| invalid(&message))
+}
+
+async fn configure_opencode(State(web): State<Web>, Json(patch): Json<Value>) -> Api {
+    let fields = patch
+        .as_object()
+        .ok_or(invalid("Enter an OpenCode configuration object"))?;
+    let valid = fields.iter().all(|(key, value)| match key.as_str() {
+        "shell" => value.is_null() || value.is_string(),
+        "agents" => value.as_object().is_some_and(|agents| {
+            agents.values().all(|agent| {
+                agent.as_object().is_some_and(|agent| {
+                    agent.iter().all(|(key, value)| {
+                        key == "model" && (value.is_null() || value.is_string())
+                    })
+                })
+            })
+        }),
+        "experimental" => value.as_object().is_some_and(|flags| {
+            flags.iter().all(|(key, value)| {
+                ["mcp_apps", "env_secrets"].contains(&key.as_str())
+                    && (value.is_null() || value.is_boolean())
+            })
+        }),
+        _ => false,
+    });
+    if fields.is_empty() || !valid {
+        return Err(invalid(
+            "Use supported OpenCode shell, agent model, or experimental settings",
+        ));
+    }
+    crate::opencode::configure(&web.app, patch)
+        .await
+        .map_err(|message| invalid(&message))?;
+    Ok(Json(json!({"updated":true})))
 }

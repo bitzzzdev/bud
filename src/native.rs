@@ -932,7 +932,10 @@ mod tests {
     #[test]
     fn current_directory_lists_project_root() {
         assert_eq!(safe_parts(".").ok(), Some(Vec::<&str>::new()));
-        assert_eq!(safe_parts("./src/main.rs").ok(), Some(vec!["src", "main.rs"]));
+        assert_eq!(
+            safe_parts("./src/main.rs").ok(),
+            Some(vec!["src", "main.rs"])
+        );
         assert!(safe_parts("..").is_err());
         assert!(safe_parts("../secret").is_err());
         assert!(safe_parts("/etc/passwd").is_err());
@@ -1000,5 +1003,3 @@ mod process_tests {
         .unwrap();
     }
 }
-
-

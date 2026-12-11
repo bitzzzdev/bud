@@ -1,0 +1,25 @@
+[Unit]
+Description=BUD server with a private OpenCode runtime
+Requires=bud-opencode.service
+After=network-online.target bud-opencode.service
+
+[Service]
+Type=simple
+User=vps-agent-worker
+Group=vps-agent-worker
+Environment=DESK_CONFIG=/etc/vps-agent-desk/desk.toml
+EnvironmentFile=/etc/vps-agent-desk/web.env
+EnvironmentFile=/etc/vps-agent-desk/worker.env
+ExecStart=/usr/local/bin/bud server
+StateDirectory=vps-agent-worker
+WorkingDirectory=/var/lib/vps-agent-worker
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

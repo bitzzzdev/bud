@@ -65,23 +65,36 @@ struct Web {
     password_hash: Arc<str>,
     login_lock: Arc<tokio::sync::Mutex<()>>,
     terminals: Arc<tokio::sync::Semaphore>,
+    dashboard: bool,
+    tui: bool,
 }
 
-pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
+pub async fn initialize(app: &App) -> Result<(), tokio_postgres::Error> {
+    app.db.batch_execute(include_str!("schema.sql")).await?;
+    settings::migrate_kilo_gateway(&app.db).await
+}
+
+pub async fn serve(
+    app: Arc<App>,
+    dashboard: bool,
+    tui: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     let password = std::env::var("DESK_PASSWORD_HASH")?;
     let parsed = PasswordHash::new(&password).map_err(|_| "Invalid DESK_PASSWORD_HASH")?;
     if parsed.algorithm.as_str() != "argon2id" {
         return Err("Use hash-password to generate an Argon2id hash".into());
     }
-    app.db.batch_execute(include_str!("schema.sql")).await?;
-    settings::migrate_kilo_gateway(&app.db).await?;
+    initialize(&app).await?;
     let state = Web {
         app,
         password_hash: password.into(),
         login_lock: Default::default(),
         terminals: Arc::new(tokio::sync::Semaphore::new(8)),
+        dashboard,
+        tui,
     };
     let router = Router::new()
+        .route("/capabilities", get(capabilities))
         .route(
             "/",
             get(|| async { Html(include_str!("../ui/index.html")) }),
@@ -184,6 +197,10 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/runs/{id}", get(detail))
         .route("/api/runs/{id}/events", get(events))
         .route("/api/runs/{id}/decision", post(decide))
+        .route(
+            "/api/runs/{id}/permissions",
+            get(opencode_permissions).post(opencode_reply),
+        )
         .route("/api/runs/{id}/followup", post(followup))
         .route("/api/runs/{id}/collaborators", post(add_collaborator))
         .route(
@@ -246,6 +263,9 @@ async fn boundary(State(web): State<Web>, request: Request, next: Next) -> Respo
         return error(StatusCode::FORBIDDEN, "Request origin rejected").into_response();
     }
     let path = request.uri().path();
+    if !web.dashboard && path != "/capabilities" && !path.starts_with("/api/") {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     if path.starts_with("/api/") && path != "/api/login" {
         let valid = match cookie(headers) {
             Some(token) => session(&web.app.db, token).await,
@@ -404,13 +424,18 @@ async fn models(State(web): State<Web>, Path(id): Path<String>) -> Api {
 
 async fn runs(State(web): State<Web>) -> Api {
     let query = format!(
-        "SELECT {} FROM runs ORDER BY created_at DESC LIMIT 100",
+        "SELECT {}, project FROM runs ORDER BY
+            CASE WHEN status IN ('working','planning','interrupting','delegated','queued','waiting_approval','paused') THEN 0 ELSE 1 END,
+            created_at DESC LIMIT 100",
         db::RUN_FIELDS
     );
     let rows = web.app.db.query(&query, &[]).await.map_err(unavailable)?;
-    Ok(Json(
-        json!({"runs":rows.into_iter().map(db::run).collect::<Vec<_>>()}),
-    ))
+    Ok(Json(json!({"runs":rows.into_iter().map(|row| {
+            let project: String = row.get(6);
+            let mut run = db::run(row);
+            run["project"] = json!(project);
+            run
+        }).collect::<Vec<_>>(), "max_main_agents":web.app.config.max_main_agents})))
 }
 
 #[derive(Deserialize)]
@@ -565,8 +590,15 @@ async fn detail(State(web): State<Web>, Path(id): Path<String>) -> Api {
     let mut details = db::run(row);
     details["artifact"] = json!(artifact);
     details["project"] = json!(project);
-    details["interactive"] = json!(task.as_ref().is_none_or(|task| task["worker"] == "bud"));
+    details["interactive"] = json!(
+        task.as_ref()
+            .is_none_or(|task| task["worker"] == "bud" || task["worker"] == "opencode")
+    );
     details["room"] = json!(row_room);
+    details["opencode"] = json!(
+        task.as_ref()
+            .is_some_and(|task| task["worker"] == "opencode")
+    );
     if details["status"] == "waiting_approval" {
         details["approval"] = task.unwrap_or(Value::Null);
     }
@@ -673,7 +705,7 @@ async fn decide(
                 return Err(invalid("Resume note must fit in 2,000 bytes"));
             }
             let count=db.execute(
-                "WITH changed AS (UPDATE runs SET status='delegated' WHERE id=$1 AND status='paused' AND task->>'worker'='bud' RETURNING id),
+                "WITH changed AS (UPDATE runs SET status='delegated' WHERE id=$1 AND status='paused' AND task->>'worker' IN ('bud','opencode') RETURNING id),
                  state AS (UPDATE native_checkpoints SET state=state || jsonb_build_object('stalls',0,'recent_actions','[]'::jsonb,
                       'activity',CASE WHEN pending THEN 'An action may have been interrupted. Inspect the project before continuing.' ELSE state->>'activity' END,
                       'resume_note',COALESCE(NULLIF($2,''),state->>'resume_note',''),
@@ -721,10 +753,10 @@ async fn followup(
         "WITH changed AS (
             UPDATE runs SET status=CASE
                 WHEN status='working' THEN 'interrupting'
-                WHEN status IN ('paused','completed','failed','interrupted','cancelled') AND task->>'worker'='bud' THEN 'delegated'
+                WHEN status IN ('paused','completed','failed','interrupted','cancelled') AND task->>'worker' IN ('bud','opencode') THEN 'delegated'
                 WHEN status IN ('planning','paused','completed','failed','interrupted','cancelled') THEN 'queued'
                 ELSE status END
-            WHERE id=$1 AND (task IS NULL OR task->>'worker'='bud')
+            WHERE id=$1 AND (task IS NULL OR task->>'worker' IN ('bud','opencode'))
             RETURNING id,status
          ), reset AS (
             UPDATE native_checkpoints SET pending=false,state=state || jsonb_build_object(
@@ -782,7 +814,7 @@ async fn get_settings(State(web): State<Web>) -> Api {
         .map_err(|e| error(StatusCode::SERVICE_UNAVAILABLE, &e))?;
     Ok(Json(
         json!({"providers":providers,"provider":provider,"model":model,"worker":worker,
-        "origin":app.config.origin,"projects":app.config.native.is_some() || app.config.codex.is_some() || app.config.project_root.is_some(),
+        "origin":app.config.origin,"projects":app.config.native.is_some() || app.config.opencode.is_some() || app.config.codex.is_some() || app.config.project_root.is_some(),
         "can_save_keys":std::env::var_os("BUD_SETTINGS_KEY").is_some()}),
     ))
 }
@@ -1127,4 +1159,39 @@ async fn workspaces(State(web): State<Web>, Query(input): Query<WorkspaceQuery>)
     Ok(Json(
         json!({"path":base,"parent":parent,"folders":folders,"selectable":!initial || config.project(&base.to_string_lossy()).is_ok()}),
     ))
+}
+
+async fn opencode_permissions(State(web): State<Web>, Path(id): Path<String>) -> Api {
+    if crate::opencode::session(&web.app, &id)
+        .await
+        .map_err(|message| error(StatusCode::BAD_GATEWAY, &message))?
+        .is_none()
+    {
+        return Ok(Json(json!({"data":[]})));
+    }
+    crate::opencode::permissions(&web.app, &id)
+        .await
+        .map(Json)
+        .map_err(|message| error(StatusCode::BAD_GATEWAY, &message))
+}
+
+#[derive(Deserialize)]
+struct OpenCodeReply {
+    permission: String,
+    decision: String,
+}
+
+async fn opencode_reply(
+    State(web): State<Web>,
+    Path(id): Path<String>,
+    Json(input): Json<OpenCodeReply>,
+) -> Api {
+    crate::opencode::reply(&web.app, &id, &input.permission, &input.decision)
+        .await
+        .map_err(|message| error(StatusCode::BAD_REQUEST, &message))?;
+    Ok(Json(json!({"updated":true})))
+}
+
+async fn capabilities(State(web): State<Web>) -> Json<Value> {
+    Json(json!({"web":web.dashboard,"tui":web.tui}))
 }

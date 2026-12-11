@@ -1,0 +1,27 @@
+[Unit]
+Description=BUD private OpenCode runtime
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bud-opencode
+Group=bud-opencode
+EnvironmentFile=/etc/bud/opencode.env
+Environment=HOME=/var/lib/bud-opencode
+StateDirectory=bud-opencode
+WorkingDirectory=/srv/bud-projects
+ExecStart=/usr/local/bin/opencode serve --hostname 127.0.0.1 --port 4096
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/bud-projects
+InaccessiblePaths=-/etc/vps-agent-desk -/var/lib/vps-agent-worker -/etc/bud
+UMask=0077
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

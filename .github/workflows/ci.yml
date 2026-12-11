@@ -33,6 +33,10 @@ jobs:
           "$pg/pg_ctl" -D "$cluster/data" -l "$cluster/log" -o "-k $cluster/socket -c listen_addresses=''" -w start
           trap '"$pg/pg_ctl" -D "$cluster/data" -m fast -w stop' EXIT
           DATABASE_URL="host=$cluster/socket dbname=postgres user=$(id -un)" python tests/browser-smoke.py
+          open_code_dir=$(mktemp -d)
+          BUD_OPENCODE_BIN="$open_code_dir/opencode" bash setup-opencode.sh
+          DATABASE_URL="host=$cluster/socket dbname=postgres user=$(id -un)" \
+            BUD_BINARY=target/release/bud OPENCODE_BINARY="$open_code_dir/opencode" python tests/opencode-smoke.py
       - uses: actions/upload-artifact@v4
         with:
           name: bud-linux-x86_64-${{ github.sha }}

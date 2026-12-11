@@ -37,7 +37,7 @@
       </details>
     </section>
     <section aria-label="Recent runs">
-      <div class="section-header"><h2>Recent runs</h2><button id="refresh" class="secondary" aria-label="Refresh runs" title="Refresh runs">↻</button></div>
+      <div class="section-header"><div><h2>Project runs</h2><small id="run-capacity"></small></div><button id="refresh" class="secondary" aria-label="Refresh runs" title="Refresh runs">↻</button></div>
       <div id="runs"></div>
     </section>
     <nav class="sidebar-tools" aria-label="Workspace tools">
@@ -62,6 +62,7 @@
     </header>
     <div id="welcome" hidden><h2>How can I help you today?</h2></div>
     <div id="thread" role="log" aria-label="Run activity"></div>
+    <div id="runtime-permissions" hidden></div>
     <div id="approval" hidden>
       <p id="approval-question">Approve this coding task?</p>
       <pre id="approval-task"></pre>

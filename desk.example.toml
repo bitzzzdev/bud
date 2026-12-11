@@ -8,6 +8,9 @@ owner_email = "owner@example.com"
 # project_root = "/srv/bud-projects"
 workspace_root = "/var/lib/vps-agent-worker/workspaces"
 
+# Maximum number of BUD runs executing at the same time.
+# max_main_agents = 4
+
 [[providers]]
 id = "kilo"
 name = "Kilo Gateway"
@@ -46,3 +49,9 @@ key_env = "OPENROUTER_API_KEY"
 # Optional exact check commands. Installed tools must be visible under /usr.
 # [native.checks]
 # "fizz test" = ["/usr/local/bin/fizz", "test"]
+
+# Opt-in OpenCode runtime for new runs inside this directory. The backend needs
+# its own unprivileged account, project access, and configured model providers.
+# [opencode]
+# url = "http://127.0.0.1:4096"
+# project_root = "/srv/bud-projects"

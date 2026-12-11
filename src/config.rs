@@ -23,11 +23,14 @@ pub struct Config {
     pub owner_email: String,
     pub workspace_root: PathBuf,
     pub project_root: Option<PathBuf>,
+    #[serde(default = "default_main_agents")]
+    pub max_main_agents: usize,
     pub providers: Vec<Provider>,
     pub openai_worker: Option<ApiWorker>,
     pub codex: Option<Codex>,
     pub terminal_shell: Option<PathBuf>,
     pub native: Option<Native>,
+    pub opencode: Option<crate::opencode::Config>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -67,10 +70,20 @@ pub struct Native {
     pub checks: std::collections::BTreeMap<String, Vec<String>>,
 }
 
+fn default_main_agents() -> usize {
+    4
+}
+
 impl Config {
     pub fn load() -> Result<Self, Box<dyn std::error::Error>> {
         let file = std::env::var("DESK_CONFIG").unwrap_or_else(|_| "desk.toml".into());
         let mut config: Self = toml::from_str(&std::fs::read_to_string(file)?)?;
+        if !(1..=32).contains(&config.max_main_agents) {
+            return Err("max_main_agents must be between 1 and 32".into());
+        }
+        if let Some(backend) = &config.opencode {
+            backend.validate()?;
+        }
         let origin = reqwest::Url::parse(&config.origin)?;
         let local = config.local();
         if origin.origin().ascii_serialization() != config.origin

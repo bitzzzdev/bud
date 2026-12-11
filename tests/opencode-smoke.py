@@ -1,0 +1,229 @@
+"""Integration smoke test with the real pinned OpenCode server and a loopback model."""
+import base64
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPCookieProcessor, Request, build_opener
+
+BUD = Path(os.environ["BUD_BINARY"]).resolve()
+OPENCODE = Path(os.environ["OPENCODE_BINARY"]).resolve()
+SECRET = "fixture-opencode-password"
+ANSWER = "Fixture reply from the OpenCode runtime."
+SENTINEL = "fixture-file-content-only-readable-through-the-tool"
+MODEL = "fixture"
+
+
+class Provider(BaseHTTPRequestHandler):
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert request["model"] == MODEL
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        messages = request["messages"]
+        if any(message["role"] == "tool" for message in messages):
+            assert SENTINEL in json.dumps(messages), messages
+            frames = [({"role": "assistant", "content": ANSWER}, None), ({}, "stop")]
+        else:
+            names = [tool["function"]["name"] for tool in request["tools"]]
+            assert "read" in names, names
+            tool_call = {"index": 0, "id": "call_bud_fixture_read", "type": "function",
+                         "function": {"name": "read", "arguments": json.dumps({"path": "fixture.txt"})}}
+            frames = [({"role": "assistant", "tool_calls": [tool_call]}, None), ({}, "tool_calls")]
+        for delta, finish in frames:
+            frame = {"id": "model-fixture", "object": "chat.completion.chunk",
+                     "model": MODEL, "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+            self.wfile.write(f"data: {json.dumps(frame)}\n\n".encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
+    def log_message(self, *_):
+        pass
+
+
+def unused_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def call(client, base, path, body=None, basic=False, method=None):
+    headers = {"Content-Type": "application/json", "Origin": base}
+    if basic:
+        headers["Authorization"] = "Basic " + base64.b64encode(f"opencode:{SECRET}".encode()).decode()
+    request = Request(base + path, data=None if body is None else json.dumps(body).encode(),
+                      headers=headers, method=method)
+    with client.open(request, timeout=5) as response:
+        if response.headers.get_content_type() == "application/json":
+            return json.load(response)
+        return response.read()
+
+
+def wait(action):
+    for _ in range(160):
+        try:
+            result = action()
+            if result:
+                return result
+        except (URLError, ConnectionError, TimeoutError):
+            pass
+        time.sleep(.25)
+    raise RuntimeError("Timed out waiting for the BUD/OpenCode fixture")
+
+
+def stop(process):
+    if process is not None and process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+with tempfile.TemporaryDirectory(prefix="bud-opencode-") as temp:
+    root = Path(temp)
+    projects = root / "projects"
+    project = projects / "app"
+    project.mkdir(parents=True)
+    (project / "fixture.txt").write_text(SENTINEL + "\n")
+    model = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+    threading.Thread(target=model.serve_forever, daemon=True).start()
+    model_url = f"http://127.0.0.1:{model.server_port}/v1"
+    runtime_port, bud_port = unused_port(), unused_port()
+    runtime_url = f"http://127.0.0.1:{runtime_port}"
+    bud_url = f"http://127.0.0.1:{bud_port}"
+    config = root / "desk.toml"
+    config.write_text(f'''origin="{bud_url}"
+bind="127.0.0.1:{bud_port}"
+owner_email="fixture@example.test"
+workspace_root="{root}/workspaces"
+[opencode]
+url="{runtime_url}"
+project_root="{projects}"
+[[providers]]
+id="fixture"
+name="Fixture"
+base="{model_url}"
+''')
+    provider = {"package": "@opencode/ai/providers/openai-compatible",
+                "settings": {"apiKey": "local-fixture", "baseURL": model_url},
+                "models": {MODEL: {"name": "Fixture", "capabilities": {"tools": True},
+                                   "limit": {"context": 32768, "output": 4096}}}}
+    runtime_config = {"update": "disable", "providers": {"fixture": provider},
+                      "permissions": [{"action": "read", "resource": "*", "effect": "ask"}],
+                      "model": "fixture/fixture"}
+    runtime_env = {"PATH": os.environ["PATH"], "HOME": str(root),
+                   **{f"XDG_{key}_HOME": str(root / key.lower()) for key in ("CACHE", "CONFIG", "DATA", "STATE")},
+                   "OPENCODE_PASSWORD": SECRET, "OPENCODE_CONFIG_CONTENT": json.dumps(runtime_config)}
+    password = "fixture-bud-password"
+    hashed = subprocess.check_output([BUD, "hash-password"], input=password.encode()).decode().strip()
+    bud_env = {**os.environ, "DESK_CONFIG": str(config),
+               "DESK_PASSWORD_HASH": hashed, "BUD_OPENCODE_PASSWORD": SECRET}
+    client = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    anonymous = build_opener()
+    runtime = bud = None
+    try:
+        runtime = subprocess.Popen([OPENCODE, "serve", "--hostname", "127.0.0.1", "--port",
+                                    str(runtime_port)], env=runtime_env, cwd=project)
+        info = wait(lambda: call(client, runtime_url, "/api/info", basic=True))
+        assert info["version"] == "2.5.1"
+        try:
+            call(anonymous, runtime_url, "/api/session")
+            raise AssertionError("OpenCode accepted anonymous access")
+        except HTTPError as e:
+            assert e.code == 401
+
+        for flags in [[], ["--tui"], ["--web"], ["--web", "--tui"]]:
+            bud = subprocess.Popen([BUD, "server", *flags], env=bud_env)
+            capabilities = wait(lambda: call(client, bud_url, "/capabilities"))
+            assert capabilities == {"web": "--web" in flags, "tui": "--tui" in flags}
+            try:
+                page = call(client, bud_url, "/")
+                assert "--web" in flags and b"<title>BUD</title>" in page
+            except HTTPError as e:
+                assert "--web" not in flags and e.code == 404
+            if flags != ["--web", "--tui"]:
+                stop(bud)
+                bud = None
+
+        try:
+            call(anonymous, bud_url, "/api/runs")
+            raise AssertionError("BUD accepted anonymous access")
+        except HTTPError as e:
+            assert e.code == 401
+        call(client, bud_url, "/api/login", {"email": "fixture@example.test", "password": password})
+        record = call(client, bud_url, "/api/runs", {"provider": "fixture", "model": MODEL,
+                      "prompt": "Reply with the fixture confirmation.", "project": str(project)})
+        run = f"/api/runs/{record['id']}"
+        wait(lambda: call(client, bud_url, run)["status"] == "waiting_approval")
+        call(client, bud_url, run + "/decision", {"decision": "approve"})
+
+        def completed():
+            state = call(client, bud_url, run)
+            if state["status"] == "failed":
+                raise AssertionError(state)
+            return state["status"] == "completed"
+
+        pending = wait(lambda: call(client, bud_url, run + "/permissions")["data"])
+        assert pending[0]["action"] == "read", pending
+        call(client, bud_url, run + "/permissions", {"permission": pending[0]["id"], "decision": "once"})
+        wait(completed)
+        sessions = call(client, runtime_url, "/api/session", basic=True)["data"]
+        assert len(sessions) == 1, sessions
+        session_id = sessions[0]["id"]
+        history_path = f"/api/session/{session_id}/message"
+        history = call(client, runtime_url, history_path, basic=True)["data"]
+        assert any(part.get("text") == ANSWER for item in history for part in item.get("content", [])), history
+        other = projects / "other"
+        nested = project / "nested"
+        other.mkdir()
+        nested.mkdir()
+        for folder in (other, nested):
+            (folder / "fixture.txt").write_text(SENTINEL + "\n")
+
+        def start(path):
+            record = call(client, bud_url, "/api/runs", {"provider": "fixture", "model": MODEL,
+                          "prompt": "Read the fixture in this project.", "project": str(path)})
+            return f"/api/runs/{record['id']}"
+
+        first, second = start(project), start(other)
+        for item in (first, second):
+            wait(lambda: call(client, bud_url, item)["status"] == "waiting_approval")
+            call(client, bud_url, item + "/decision", {"decision": "approve"})
+        for item in (first, second):
+            wait(lambda: call(client, bud_url, item + "/permissions")["data"])
+        assert all(call(client, bud_url, item)["status"] == "working" for item in (first, second))
+        overlapping = start(nested)
+        time.sleep(1)
+        assert call(client, bud_url, overlapping)["status"] == "queued"
+        call(client, bud_url, first + "/decision", {"decision": "cancel"})
+        wait(lambda: call(client, bud_url, overlapping)["status"] == "waiting_approval")
+        permission = call(client, bud_url, second + "/permissions")["data"][0]
+        call(client, bud_url, second + "/permissions", {"permission": permission["id"], "decision": "once"})
+        wait(lambda: call(client, bud_url, second)["status"] == "completed")
+        call(client, bud_url, overlapping + "/decision", {"decision": "decline"})
+        print("Separate projects ran concurrently; a nested project waited for cancellation.")
+        sample = subprocess.check_output(["ps", "-o", "rss=", "-p", f"{bud.pid},{runtime.pid}"], text=True)
+        print("Combined BUD and OpenCode fixture RSS in KiB:", sum(map(int, sample.split())))
+
+        stop(bud)
+        bud = None
+        assert call(client, runtime_url, history_path, basic=True)["data"] == history
+        stop(runtime)
+        runtime = subprocess.Popen([OPENCODE, "serve", "--hostname", "127.0.0.1", "--port",
+                                    str(runtime_port)], env=runtime_env, cwd=project)
+        assert wait(lambda: call(client, runtime_url, history_path, basic=True))["data"] == history
+        print("The real OpenCode read tool returned fixture content to the next model turn.")
+        print("OpenCode is the authoritative session store across client and runtime restart.")
+    finally:
+        stop(bud)
+        stop(runtime)
+        model.shutdown()

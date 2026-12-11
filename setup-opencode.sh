@@ -4,6 +4,13 @@ umask 077
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 IFS= read -r version < "$root/opencode.lock"
 [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid OpenCode version lock" >&2; exit 1; }
+if [[ ${1:-} == --source && $# == 2 ]]; then
+  exec bash "$root/tools/build-opencode.sh" "$2" "${BUD_OPENCODE_BIN:-$HOME/.local/bin/opencode}"
+fi
+if [[ $# != 0 ]]; then
+  echo "Usage: setup-opencode.sh [--source SOURCE_CHECKOUT]" >&2
+  exit 2
+fi
 case "$(uname -m)" in
   x86_64) platform=x64-baseline ;;
   aarch64|arm64) platform=arm64 ;;

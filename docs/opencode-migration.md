@@ -81,12 +81,10 @@ The [`opencode-source` branch](https://github.com/bitzzzdev/bud/tree/opencode-so
 
 ```bash
 git clone --single-branch --branch opencode-source https://github.com/bitzzzdev/bud.git bud-opencode-source
-cd bud-opencode-source
-bun install --frozen-lockfile
-cd packages/cli
-OPENCODE_VERSION=2.5.1 bun run build --single
+# From the BUD integration checkout
+bash setup-opencode.sh --source bud-opencode-source
 ```
 
-Use the Bun version specified by `package.json`. The pinned release's build script places the executable under `packages/cli/dist/<target>/bin/opencode`. Set the same runtime version in the first line of BUD's `opencode.lock` if you deliberately change the version. Put the selected BUD-owned source commit in its third line and rerun the real-runtime smoke test with `OPENCODE_BINARY` pointing at your build. The original upstream commit in the second line records the import's provenance. `tools/archive-opencode.sh` can archive the selected BUD-owned commit for an offline backup. The upstream installer remains available to install the original v2.5.1 baseline.
+Install the Bun version specified by the source checkout's `package.json` first. The installer verifies the BUD-owned Git commit, runs a frozen dependency install, and builds for the local Linux architecture. Set the runtime version in the first line of BUD's `opencode.lock` only when you deliberately change it. Record the selected BUD-owned source commit in its third line. The source-build CI job compiles and tests that checkout with BUD. The original upstream commit in the second line records the import's provenance. `tools/archive-opencode.sh` can archive the selected BUD-owned commit for an offline backup. The upstream installer remains available to install the original v2.5.1 baseline.
 
 In the BUD dashboard, choose an OpenCode project and open **Project & attachments → Tag OpenCode skills** to attach discovered skills. **Settings → OpenCode runtime** applies global patches supported by v2.5.1's configuration API. This covers shell selection, agent model defaults, and the MCP apps and environment secrets flags. Other settings use OpenCode's configuration files and native interfaces.

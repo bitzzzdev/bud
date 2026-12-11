@@ -44,3 +44,37 @@ jobs:
           path: |
             target/release/bud
             target/release/bud.sha256
+
+  verify-owned-opencode:
+    if: github.event_name == 'push' && github.ref_name == 'opencode-runtime'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the BUD source pin
+        id: pin
+        run: |
+          source_commit=$(sed -n '3p' opencode.lock)
+          [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
+          printf 'commit=%s\n' "$source_commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pin.outputs.commit }}
+          path: owned-opencode
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: owned-opencode/package.json
+      - name: Build the pinned BUD-owned runtime
+        run: bash tools/build-opencode.sh owned-opencode "$RUNNER_TEMP/bud-opencode"
+      - name: Run BUD against the source-built runtime
+        run: |
+          cargo build --release --locked
+          pg=$(pg_config --bindir)
+          cluster=$(mktemp -d)
+          mkdir -m 700 "$cluster/socket"
+          "$pg/initdb" -D "$cluster/data" --auth-local=peer --auth-host=reject --no-instructions
+          "$pg/pg_ctl" -D "$cluster/data" -l "$cluster/log" -o "-k $cluster/socket -c listen_addresses=''" -w start
+          trap '"$pg/pg_ctl" -D "$cluster/data" -m fast -w stop' EXIT
+          DATABASE_URL="host=$cluster/socket dbname=postgres user=$(id -un)" \
+            BUD_BINARY=target/release/bud OPENCODE_BINARY="$RUNNER_TEMP/bud-opencode" python tests/opencode-smoke.py

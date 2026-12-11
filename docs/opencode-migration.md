@@ -74,3 +74,14 @@ The Linux x86_64 smoke test passed against v2.5.1. It exercised all four server 
 One local fixture run measured **307,588 KiB combined RSS** for the BUD and OpenCode processes after the concurrent workload. This is a point-in-time development measurement and excludes PostgreSQL, provider inference, and any separate tool subprocesses. Production idle/peak CPU and memory measurements are still needed.
 
 See [OpenCode’s MIT license](OPENCODE-LICENSE.txt). BUD currently installs the unmodified upstream executable.
+
+## Updating the runtime and retaining its source
+
+[`opencode.lock`](../opencode.lock) records the upstream release tag and its exact Git commit. BUD's runtime client, installer and integration test all read the version from this file. The HTTP transport and version check live in `src/opencode/client.rs`. Session and permission integration live in `src/opencode/mod.rs`.
+
+1. On the `opencode-runtime` branch, run `bash tools/archive-opencode.sh vX.Y.Z prepare` with the desired stable tag. This fetches the tagged Git source, archives that exact tree with its license, and writes the candidate lock only after the source is saved. Set `BUD_OPENCODE_SOURCE_DIR` to place the archive on backed-up storage. The default is under `~/.local/share/bud/opencode-sources`.
+2. Commit the lock change and run the BUD CI workflow. Run the existing browser and real OpenCode integration tests before deploying. Compatible releases need only the lock change. If upstream changes the API, update the OpenCode adapter and extend the integration test.
+3. A successful push on `opencode-runtime` publishes the source snapshot, lock and checksums as a BUD prerelease named `opencode-source-vX.Y.Z`. It does not take the place of the latest BUD binary release. The workflow refuses a conflicting pin for a previously archived tag.
+4. Keep a second copy of these three assets outside GitHub. To recover the pinned source from a copy, run `sha256sum -c SOURCE-SHA256SUMS` beside the archive and extract the tarball. The snapshot contains the tagged source tree and upstream license. Restoring Git history, package registries or build toolchains requires separate backups.
+
+Re-run `bash tools/archive-opencode.sh` to archive the currently pinned version without changing the lock.

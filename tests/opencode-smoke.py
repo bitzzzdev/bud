@@ -134,7 +134,8 @@ base="{model_url}"
         runtime = subprocess.Popen([OPENCODE, "serve", "--hostname", "127.0.0.1", "--port",
                                     str(runtime_port)], env=runtime_env, cwd=project)
         info = wait(lambda: call(client, runtime_url, "/api/info", basic=True))
-        assert info["version"] == "2.5.1"
+        tag = (Path(__file__).resolve().parents[1] / "opencode.lock").read_text().splitlines()[0]
+        assert info["version"] == tag.removeprefix("v")
         try:
             call(anonymous, runtime_url, "/api/session")
             raise AssertionError("OpenCode accepted anonymous access")

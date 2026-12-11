@@ -3,7 +3,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-pub const VERSION: &str = "2.5.1";
+mod client;
+pub use client::ready;
+use client::{read, request};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,76 +45,6 @@ pub fn project(app: &App, path: &str) -> Result<Option<PathBuf>, String> {
         .canonicalize()
         .map_err(|_| "OpenCode project root is unavailable")?;
     Ok(path.starts_with(root).then_some(path))
-}
-
-async fn request(
-    app: &App,
-    method: reqwest::Method,
-    path: &str,
-    body: Option<Value>,
-) -> Result<reqwest::Response, String> {
-    let config = app
-        .config
-        .opencode
-        .as_ref()
-        .ok_or("OpenCode backend is not configured")?;
-    let password = std::env::var("BUD_OPENCODE_PASSWORD")
-        .map_err(|_| "Set BUD_OPENCODE_PASSWORD for the OpenCode backend")?;
-    if password.len() < 16 {
-        return Err("BUD_OPENCODE_PASSWORD must be at least 16 bytes".into());
-    }
-    let request = app
-        .http
-        .request(
-            method,
-            format!("{}{path}", config.url.trim_end_matches('/')),
-        )
-        .basic_auth("opencode", Some(password));
-    let request = if path.ends_with("/wait") {
-        request.timeout(std::time::Duration::from_secs(86400))
-    } else {
-        request
-    };
-    let request = if let Some(body) = body {
-        request.json(&body)
-    } else {
-        request
-    };
-    let response = request
-        .send()
-        .await
-        .map_err(|_| "Could not reach the local OpenCode backend")?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "OpenCode returned HTTP {} for {}",
-            response.status().as_u16(),
-            path.split('?').next().unwrap_or("request")
-        ));
-    }
-    Ok(response)
-}
-
-async fn read(mut response: reqwest::Response) -> Result<Value, String> {
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "Could not read OpenCode response")?
-    {
-        if bytes.len() + chunk.len() > 8 * 1024 * 1024 {
-            return Err("OpenCode response exceeded 8 MiB".into());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes).map_err(|_| "Invalid OpenCode response".into())
-}
-
-pub async fn ready(app: &App) -> Result<(), String> {
-    let data = read(request(app, reqwest::Method::GET, "/api/info", None).await?).await?;
-    if data["version"] != VERSION {
-        return Err(format!("BUD requires OpenCode {VERSION}"));
-    }
-    Ok(())
 }
 
 pub async fn session(app: &App, id: &str) -> Result<Option<String>, String> {

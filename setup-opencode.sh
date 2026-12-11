@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-version=v2.5.1
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+IFS= read -r version < "$root/opencode.lock"
+[[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid OpenCode version lock" >&2; exit 1; }
 case "$(uname -m)" in
   x86_64) platform=x64-baseline ;;
   aarch64|arm64) platform=arm64 ;;

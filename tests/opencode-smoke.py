@@ -163,8 +163,9 @@ base="{model_url}"
             assert e.code == 401
         call(client, bud_url, "/api/login", {"email": "fixture@example.test", "password": password})
         from urllib.parse import urlencode
-        skills = call(client, bud_url, "/api/opencode/skills?" + urlencode({"project": str(project)}))["skills"]
-        assert any(item["id"] == "opencode" for item in skills), skills
+        skill_path = "/api/opencode/skills?" + urlencode({"project": str(project)})
+        wait(lambda: any(item["id"] == "opencode" for item in call(client, bud_url, skill_path)["skills"]))
+        assert call(client, bud_url, "/api/opencode/config", {"experimental": {"mcp_apps": False}})["updated"]
         record = call(client, bud_url, "/api/runs", {"opencode_skills": ["opencode"], "provider": "fixture", "model": MODEL,
                       "prompt": "Reply with the fixture confirmation.", "project": str(project)})
         run = f"/api/runs/{record['id']}"

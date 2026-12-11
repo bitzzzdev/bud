@@ -1,0 +1,9 @@
+# BUD workspace rules
+
+- Read this file and `.progress.md` before editing. Use the applicable skills from [bitzzzdev/skills](https://github.com/bitzzzdev/skills).
+- BUD owns authentication, project access, scheduling, remote clients, and deployment. The BUD-maintained OpenCode runtime owns model execution, tools, permissions, and session state.
+- Maintain the backend on `opencode-source`. Select and record changes deliberately in `opencode.lock`. Keep the upstream license and provenance. Deploy the chosen build with upstream auto-update disabled.
+- Use OpenCode's supported APIs and reuse its clients for execution and interaction. Keep the Rust integration narrow.
+- Keep the runtime private and its credentials separate from BUD's. Preserve permission checks, owner authentication, and project boundaries.
+- Preserve existing data and interfaces through the migration. Verify parity before switching the default or retiring a legacy path.
+- Update `.progress.md` with completed work, the exact verification result, and remaining gaps. Use GitHub Actions on the migration branch for build and test evidence before promotion.

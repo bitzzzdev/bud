@@ -37,7 +37,7 @@ trap 'rm -rf -- "$scratch"' EXIT
   OPENCODE_VERSION="${pin[0]#v}" OPENCODE_TARGET="$target" \
     bun run script/build.ts --skip-install "--outdir=$scratch/dist"
 )
-binary="$scratch/dist/opencode-$target/bin/opencode"
+binary="$scratch/dist/cli-$target/bin/opencode"
 [[ "$("$binary" --version)" == "opencode ${pin[0]}" ]]
 install -D -m 755 "$binary" "$output"
 printf 'Built OpenCode %s from BUD source %s\n' "${pin[0]}" "${pin[2]}"

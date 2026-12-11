@@ -35,7 +35,8 @@ jobs:
           DATABASE_URL="host=$cluster/socket dbname=postgres user=$(id -un)" python tests/browser-smoke.py
           open_code_dir=$(mktemp -d)
           BUD_OPENCODE_BIN="$open_code_dir/opencode" bash setup-opencode.sh
-          DATABASE_URL="host=$cluster/socket dbname=postgres user=$(id -un)" \
+          "$pg/createdb" -h "$cluster/socket" opencode_smoke
+          DATABASE_URL="host=$cluster/socket dbname=opencode_smoke user=$(id -un)" \
             BUD_BINARY=target/release/bud OPENCODE_BINARY="$open_code_dir/opencode" python tests/opencode-smoke.py
       - uses: actions/upload-artifact@v4
         with:

@@ -787,22 +787,25 @@ fn safe_parts(path: &str) -> Result<Vec<&str>, String> {
     }
     let mut parts = Vec::new();
     for part in Path::new(path).components() {
-        let Component::Normal(name) = part else {
-            return Err("Use a relative project path without parent traversal".into());
-        };
-        let name = name.to_str().ok_or("Invalid path encoding")?;
-        if name.starts_with('.')
-            || matches!(
-                name,
-                "runtime.env" | "desk.toml" | "credentials" | "secrets"
-            )
-            || [".pem", ".key", ".p12", ".pfx"]
-                .iter()
-                .any(|suffix| name.ends_with(suffix))
-        {
-            return Err("Hidden, configuration and credential paths are excluded".into());
+        match part {
+            Component::CurDir => {}
+            Component::Normal(name) => {
+                let name = name.to_str().ok_or("Invalid path encoding")?;
+                if name.starts_with('.')
+                    || matches!(
+                        name,
+                        "runtime.env" | "desk.toml" | "credentials" | "secrets"
+                    )
+                    || [".pem", ".key", ".p12", ".pfx"]
+                        .iter()
+                        .any(|suffix| name.ends_with(suffix))
+                {
+                    return Err("Hidden, configuration and credential paths are excluded".into());
+                }
+                parts.push(name);
+            }
+            _ => return Err("Use a relative project path without parent traversal".into()),
         }
-        parts.push(name);
     }
     Ok(parts)
 }
@@ -927,6 +930,15 @@ mod tests {
     }
 
     #[test]
+    fn current_directory_lists_project_root() {
+        assert_eq!(safe_parts(".").ok(), Some(Vec::<&str>::new()));
+        assert_eq!(safe_parts("./src/main.rs").ok(), Some(vec!["src", "main.rs"]));
+        assert!(safe_parts("..").is_err());
+        assert!(safe_parts("../secret").is_err());
+        assert!(safe_parts("/etc/passwd").is_err());
+    }
+
+    #[test]
     fn checks_use_exact_registered_argv() {
         let config = Native {
             bubblewrap: "/usr/bin/bwrap".into(),
@@ -988,3 +1000,5 @@ mod process_tests {
         .unwrap();
     }
 }
+
+

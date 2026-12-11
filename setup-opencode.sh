@@ -22,7 +22,11 @@ download SHA256SUMS
   awk -v asset="$asset" '$2 == asset || $2 == "*" asset {print}' SHA256SUMS | sha256sum -c -
   tar -xOf "$asset" opencode > opencode
   chmod 700 opencode
-  test "$(./opencode --version)" = "opencode ${version#v}"
+  actual_version=$(./opencode --version)
+  if [[ "$actual_version" != "opencode $version" ]]; then
+      printf 'Expected OpenCode %s. The executable reported %s.\n' "$version" "$actual_version" >&2
+      exit 1
+  fi
 )
 install -d "$(dirname "$destination")"
 install -m 755 "$scratch/opencode" "$destination.new"

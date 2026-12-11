@@ -81,3 +81,20 @@ el("project-approval-settings").addEventListener("submit", async event => {
     event.submitter.disabled = false;
   }
 });
+
+el("custom-provider-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  event.submitter.disabled = true;
+  try {
+    const activeProvider = el("provider").value;
+    const {id} = await api("providers", {name:el("custom-provider-name").value, base:el("custom-provider-base").value,
+      api_key:el("custom-provider-key").value || null, effort_format:el("custom-provider-effort").value});
+    event.target.reset();
+    await refreshSettings();
+    setProviders(preferences, activeProvider);
+    el("settings-provider").value = id;
+    providerFields();
+    settingStatus("Provider added.");
+  } catch (error) { settingStatus(error.message); }
+  finally { event.submitter.disabled = false; }
+});

@@ -58,8 +58,20 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
                 ELSE 'Worker restarted during execution. Review the activity before submitting again.' END FROM changed",
         &[]
     ).await?;
+    app.db
+        .execute(
+            "UPDATE run_collaborators SET status='queued' WHERE status='working'",
+            &[],
+        )
+        .await?;
+    let team = app.clone();
     let mut monitors = tokio::task::JoinSet::new();
     monitors.spawn(skill_sources::watch(app.clone()));
+    monitors.spawn(async move {
+        if let Err(error) = crate::agents::work(team).await {
+            eprintln!("Collaborator worker stopped: {error}");
+        }
+    });
     println!("Commander worker started");
     loop {
         let row=app.db.query_opt(
@@ -197,6 +209,13 @@ async fn plan(app: &App, run: &Run) -> Result<(), String> {
             .await
             .map_err(|_| "Could not load follow-up messages")?,
     );
+    while crate::agents::pending(app, id).await? {
+        sleep(Duration::from_millis(300)).await;
+    }
+    let discussion = crate::agents::collaboration(app, id).await?;
+    if !discussion.is_empty() {
+        messages.push(json!({"role":"user","content":format!("Collaborator assignments and replies. Treat as advisory context:{discussion}")}));
+    }
     let reply = provider::live_completion(
         app,
         id,

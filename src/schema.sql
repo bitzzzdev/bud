@@ -117,3 +117,21 @@ CREATE TABLE IF NOT EXISTS project_policy (
     singleton boolean PRIMARY KEY CHECK (singleton),
     auto_approve boolean NOT NULL DEFAULT false
 );
+
+CREATE TABLE IF NOT EXISTS run_collaborators (
+    id bigserial PRIMARY KEY,
+    run_id text NOT NULL REFERENCES runs(id),
+    name text NOT NULL,
+    objective text NOT NULL,
+    status text NOT NULL DEFAULT 'queued',
+    result text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS run_collaborators_queue ON run_collaborators(status, id);
+CREATE INDEX IF NOT EXISTS run_collaborators_run ON run_collaborators(run_id, id);
+
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS effort text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS custom_providers (
+    id text PRIMARY KEY REFERENCES provider_settings(id) ON DELETE CASCADE,
+    name text NOT NULL,
+    effort_format text NOT NULL DEFAULT ''
+);

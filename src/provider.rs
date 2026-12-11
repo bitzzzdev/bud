@@ -107,6 +107,24 @@ pub async fn live_completion(
     mut body: Value,
 ) -> Result<Value, String> {
     body["stream"] = json!(true);
+    let effort: String = app
+        .db
+        .query_one("SELECT effort FROM runs WHERE id=$1", &[&id])
+        .await
+        .map_err(|_| "Could not load reasoning effort")?
+        .get(0);
+    if !effort.is_empty() {
+        match crate::settings::effort_format(app, &provider.id)
+            .await
+            .map_err(|_| "Could not load provider reasoning settings")?
+            .as_str()
+        {
+            "router" => body["reasoning"] = json!({"effort":effort}),
+            "standard" => body["reasoning_effort"] = json!(effort),
+            "thinking" => body["chat_template_kwargs"] = json!({"enable_thinking":true}),
+            _ => {}
+        }
+    }
     let mut response = response(&app.http, provider, "chat/completions", Some(body)).await?;
     if !response
         .headers()

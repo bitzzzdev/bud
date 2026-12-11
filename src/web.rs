@@ -96,6 +96,15 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
             }),
         )
         .route(
+            "/inter.woff2",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "font/woff2")],
+                    include_bytes!("../ui/vendor/inter.woff2").as_slice(),
+                )
+            }),
+        )
+        .route(
             "/folds.png",
             get(|| async {
                 (
@@ -176,12 +185,15 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/runs/{id}/events", get(events))
         .route("/api/runs/{id}/decision", post(decide))
         .route("/api/runs/{id}/followup", post(followup))
+        .route("/api/runs/{id}/collaborators", post(add_collaborator))
         .route(
             "/api/project-policy",
             get(project_policy).post(save_project_policy),
         )
         .route("/api/settings", get(get_settings).post(set_preferences))
         .route("/api/settings/{provider}", post(save_provider))
+        .route("/api/providers", post(create_provider))
+        .route("/api/workspaces", get(workspaces))
         .route(
             "/api/command-review",
             get(review_status).post(set_review_status),
@@ -402,6 +414,41 @@ async fn runs(State(web): State<Web>) -> Api {
 }
 
 #[derive(Deserialize)]
+struct Collaborator {
+    name: String,
+    objective: String,
+}
+
+impl Collaborator {
+    fn valid(&self) -> bool {
+        let fields = [(&self.name, 120), (&self.objective, 4000)];
+        fields.into_iter().all(|(text, size)| {
+            !text.trim().is_empty() && text.len() <= size && !text.contains('\0')
+        })
+    }
+}
+
+async fn add_collaborator(
+    State(web): State<Web>,
+    Path(id): Path<String>,
+    Json(input): Json<Collaborator>,
+) -> Api {
+    if !input.valid() {
+        return Err(invalid("Enter a sub-agent name and assignment"));
+    }
+    if !crate::agents::assign(&web.app, &id, input.name.trim(), input.objective.trim())
+        .await
+        .map_err(unavailable)?
+    {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "Add sub-agents to a run that is active or waiting to start",
+        ));
+    }
+    Ok(Json(json!({"queued":true})))
+}
+
+#[derive(Deserialize)]
 struct Create {
     provider: String,
     model: String,
@@ -411,16 +458,38 @@ struct Create {
     artifact: Option<Artifact>,
     #[serde(default)]
     room: String,
+    #[serde(default)]
+    collaborators: Vec<Collaborator>,
+    #[serde(default)]
+    effort: String,
 }
 
 async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
+    if input
+        .collaborators
+        .iter()
+        .any(|collaborator| !collaborator.valid())
+    {
+        return Err(invalid("Enter a name and assignment for each sub-agent"));
+    }
+    let collaborators = json!(
+        input
+            .collaborators
+            .iter()
+            .map(|item| json!({"name":item.name.trim(),"objective":item.objective.trim()}))
+            .collect::<Vec<_>>()
+    );
     let prompt = input.prompt.trim();
     let model = input.model.trim();
     if prompt.is_empty()
         || prompt.len() > 24_000
         || model.is_empty()
         || model.len() > 512
-        || web.app.config.provider(&input.provider).is_none()
+        || !settings::presets(&web.app)
+            .await
+            .map_err(unavailable)?
+            .iter()
+            .any(|item| item.id == input.provider)
     {
         return Err(invalid(
             "Choose a provider and model and enter a prompt within the size limit",
@@ -439,17 +508,40 @@ async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
         artifact.validate().map_err(invalid)?;
     }
     validate_room(&input.room)?;
+    if !["", "minimal", "low", "medium", "high", "on"].contains(&input.effort.as_str()) {
+        return Err(invalid("Select a valid reasoning effort"));
+    }
+    if !input.effort.is_empty() {
+        let format = settings::effort_format(&web.app, &input.provider)
+            .await
+            .map_err(unavailable)?;
+        let supported = match format.as_str() {
+            "standard" | "router" => input.effort != "on",
+            "thinking" => input.effort == "on",
+            _ => false,
+        };
+        if !supported {
+            return Err(invalid("Select a reasoning mode supported by the provider"));
+        }
+    }
     let artifact = input.artifact.map(|artifact| json!(artifact));
     let id = Uuid::new_v4().to_string();
     web.app.db.execute(
-        "WITH added AS (INSERT INTO runs (id,status,provider,model,prompt,project,artifact,room) VALUES ($1,'queued',$2,$3,$4,$5,$6,$7) RETURNING id)
+        "WITH added AS (INSERT INTO runs (id,status,provider,model,prompt,project,artifact,room,effort) VALUES ($1,'queued',$2,$3,$4,$5,$6,$7,$9) RETURNING id)
          , remembered AS (
             INSERT INTO preferences (singleton,provider,model)
             SELECT true,$2,$3 FROM added
             ON CONFLICT (singleton) DO UPDATE SET provider=EXCLUDED.provider,model=EXCLUDED.model
          )
-         INSERT INTO events (run_id,kind,body) SELECT id,'queued','Run queued on the VPS' FROM added",
-        &[&id,&input.provider,&model,&prompt,&project,&artifact,&input.room.trim()]
+         , team AS (
+            INSERT INTO run_collaborators(run_id,name,objective)
+            SELECT added.id,c.name,c.objective FROM added CROSS JOIN jsonb_to_recordset($8) AS c(name text,objective text)
+            RETURNING run_id,name,objective
+         )
+         INSERT INTO events (run_id,kind,body)
+         SELECT id,'queued','Run queued on the VPS' FROM added UNION ALL
+         SELECT run_id,'collaborator',name || ' · Assigned: ' || objective FROM team",
+        &[&id,&input.provider,&model,&prompt,&project,&artifact,&input.room.trim(),&collaborators,&input.effort]
     ).await.map_err(unavailable)?;
     Ok(Json(json!({"id":id})))
 }
@@ -654,7 +746,7 @@ async fn followup(
 async fn get_settings(State(web): State<Web>) -> Api {
     let app = &web.app;
     let mut providers = Vec::new();
-    for preset in &app.config.providers {
+    for preset in settings::presets(app).await.map_err(unavailable)? {
         let row=app.db.query_opt("SELECT base, encrypted_key IS NOT NULL AND encrypted_key<>'' AS saved, encrypted_key='' AS cleared FROM provider_settings WHERE id=$1", &[&preset.id]).await.map_err(unavailable)?;
         let (base, saved, cleared) = row
             .map(|row| {
@@ -672,7 +764,7 @@ async fn get_settings(State(web): State<Web>) -> Api {
                     .key_env
                     .as_ref()
                     .is_some_and(|name| std::env::var_os(name).is_some()));
-        providers.push(json!({"id":preset.id,"name":preset.name,"base":base,"has_key":has_key}));
+        providers.push(json!({"id":preset.id,"name":preset.name,"base":base,"has_key":has_key,"effort_format":settings::effort_format(app, &preset.id).await.map_err(unavailable)?}));
     }
     let row = app
         .db
@@ -703,12 +795,15 @@ struct Preferences {
 }
 async fn set_preferences(State(web): State<Web>, Json(input): Json<Preferences>) -> Api {
     let app = &web.app;
-    if app.config.provider(&input.provider).is_none()
+    let providers = settings::presets(app).await.map_err(unavailable)?;
+    if !providers.iter().any(|item| item.id == input.provider)
         || input.model.len() > 512
         || input.worker_model.len() > 512
         || (!input.worker_provider.is_empty()
             && (input.worker_model.trim().is_empty()
-                || app.config.provider(&input.worker_provider).is_none()))
+                || !providers
+                    .iter()
+                    .any(|item| item.id == input.worker_provider)))
     {
         return Err(invalid("Select valid default and worker models"));
     }
@@ -948,4 +1043,88 @@ async fn save_project_policy(State(web): State<Web>, Json(input): Json<ProjectPo
         &[&input.auto_approve],
     ).await.map_err(unavailable)?;
     project_policy(State(web)).await
+}
+
+#[derive(Deserialize)]
+struct NewProvider {
+    name: String,
+    base: String,
+    api_key: Option<String>,
+    #[serde(default)]
+    effort_format: String,
+}
+
+async fn create_provider(State(web): State<Web>, Json(input): Json<NewProvider>) -> Api {
+    let id = settings::create_provider(
+        &web.app,
+        &input.name,
+        settings::ProviderUpdate {
+            base: input.base,
+            api_key: input.api_key,
+        },
+        &input.effort_format,
+    )
+    .await
+    .map_err(|e| invalid(&e))?;
+    Ok(Json(json!({"id":id})))
+}
+
+#[derive(Deserialize)]
+struct WorkspaceQuery {
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    search: String,
+}
+
+async fn workspaces(State(web): State<Web>, Query(input): Query<WorkspaceQuery>) -> Api {
+    let config = &web.app.config;
+    let base = if input.path.trim().is_empty() {
+        config
+            .project_root
+            .clone()
+            .or_else(|| std::env::var_os("HOME").map(Into::into))
+            .ok_or(invalid("Enter a VPS directory"))?
+    } else {
+        config
+            .project(input.path.trim())
+            .map_err(invalid)?
+            .ok_or(invalid("Enter a VPS directory"))?
+    };
+    let initial = input.path.trim().is_empty();
+    let base = tokio::fs::canonicalize(base)
+        .await
+        .map_err(|_| invalid("Directory unavailable"))?;
+    let mut entries = tokio::fs::read_dir(&base)
+        .await
+        .map_err(|_| invalid("Cannot list this directory"))?;
+    let needle = input.search.to_lowercase();
+    let mut folders = Vec::new();
+    for _ in 0..5000 {
+        let Some(entry) = entries
+            .next_entry()
+            .await
+            .map_err(|_| invalid("Cannot list this directory"))?
+        else {
+            break;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || !name.to_lowercase().contains(&needle) {
+            continue;
+        }
+        let path = entry.path();
+        if let Ok(Some(path)) = config.project(&path.to_string_lossy()) {
+            folders.push(path);
+        }
+        if folders.len() == 150 {
+            break;
+        }
+    }
+    folders.sort();
+    let parent = base
+        .parent()
+        .and_then(|path| config.project(&path.to_string_lossy()).ok().flatten());
+    Ok(Json(
+        json!({"path":base,"parent":parent,"folders":folders,"selectable":!initial || config.project(&base.to_string_lossy()).is_ok()}),
+    ))
 }

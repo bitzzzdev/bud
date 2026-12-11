@@ -8,6 +8,8 @@ let stream;
 let shownStatus;
 let latestWork = "";
 let selection = 0;
+let draftTeam = [];
+let providerOptions = [];
 let interactive = false;
 let sending = false;
 const workStages = {
@@ -50,9 +52,9 @@ async function signedIn() {
   el("review-banner").hidden = !setup.native;
   el("login-view").hidden = true;
   el("desk").hidden = false;
-  el("provider").replaceChildren(...setup.providers.map(p => new Option(p.name, p.id)));
-  if (setup.providers.some(provider => provider.id === settings.provider)) el("provider").value = settings.provider;
+  setProviders(settings);
   el("project-field").hidden = !settings.projects;
+  el("browse-workspace").hidden = !settings.projects;
   el("free").checked = el("provider").value === "kilo" && !settings.model;
   newRun(false);
   const id = new URL(location.href).searchParams.get("run");
@@ -147,6 +149,7 @@ function renderModels(previous = el("model").value) {
 }
 
 el("provider").addEventListener("change", () => {
+  renderEffort();
   el("free").checked = el("provider").value === "kilo";
   loadModels("");
 });
@@ -210,9 +213,10 @@ el("pick-model").addEventListener("click", () => {
 function updateComposer() {
   const interrupt = active && ["planning", "working", "interrupting"].includes(shownStatus);
   el("send").disabled = sending || (active ? !interactive : !el("model").value);
-  el("send").textContent = interrupt ? "Interrupt & send" : "↑";
+
   el("send").setAttribute("aria-label", interrupt ? "Interrupt and send follow-up" : "Send message");
-  el("send").classList.toggle("interrupt", Boolean(interrupt));
+  el("send").title = interrupt ? "Interrupt and send follow-up" : "Send message";
+  el("launch-collaborator").disabled = Boolean(active && (!interactive || terminal.has(shownStatus) || shownStatus === "paused"));
   el("prompt").placeholder = interrupt ? "Send BUD a suggestion or follow-up…" : active ? "Follow up with BUD…" : "Message BUD…";
   el("pick-model").textContent = el("model").value || "Select model";
 }
@@ -223,6 +227,8 @@ function setStatus(run) {
   el("run-working").hidden = !workStages[run.status];
   el("work-label").textContent = (run.status === "working" && latestWork) || workStages[run.status] || "";
   el("composer").hidden = !interactive;
+  (interactive ? document.querySelector(".composer-controls") : document.querySelector(".run-actions")).append(el("cancel"));
+  if (interactive) document.querySelector(".composer-controls").append(el("send"));
   updateComposer();
   el("context").textContent = [run.model, run.room, run.project, run.status.replaceAll("_", " ")].filter(Boolean).join(" · ");
   const pending = run.status === "waiting_approval" && ["codex", "bud"].includes(run.approval?.worker);
@@ -296,7 +302,7 @@ async function viewRun(id) {
     if (["phase", "tool"].includes(event.kind)) latestWork = event.body;
     if (shownStatus === "working") el("work-label").textContent = latestWork || workStages.working;
     if (event.kind !== "phase") {
-      const label = {commander:"BUD · Plan", supervisor:"Supervisor", progress:"BUD · Progress", blocked:"Action blocked", answer:"BUD · Result", delegation:"Approval requested", owner:"Your follow-up", tool:"Tool call"}[event.kind];
+      const label = {commander:"BUD · Plan", supervisor:"Supervisor", progress:"BUD · Progress", blocked:"Action blocked", answer:"BUD · Result", delegation:"Approval requested", owner:"Your follow-up", collaborator:"Sub-agent", tool:"Tool call"}[event.kind];
       entry(label || event.kind.replaceAll("_", " "), event.body, event.kind === "owner" ? "user" : event.kind);
     }
     if (event.kind === "blocked" && setup.native) loadReview().catch(() => {});
@@ -316,6 +322,8 @@ function newRun(clearUrl = true) {
   if (setup?.native) api("skills").then(data => { skillData = data; displayRooms(); }).catch(() => {});
   selection++;
   active = null;
+  draftTeam = [];
+  renderDraftTeam();
   stream?.close();
   if (clearUrl) {
     const url = new URL(location.href);
@@ -340,6 +348,7 @@ function newRun(clearUrl = true) {
   el("resume-note").hidden = true;
   el("resume-note").value = "";
   el("cancel").hidden = true;
+  document.querySelector(".composer-controls").insertBefore(el("cancel"), el("send"));
   el("composer").hidden = false;
   el("thread").replaceChildren();
   el("thread").hidden = true;
@@ -370,7 +379,7 @@ el("composer").addEventListener("submit", async (event) => {
       return;
     }
     const {id} = await api("runs", {
-      provider: el("provider").value, model: el("model").value, project: el("project").value, room: el("run-room").value, artifact: el("artifact-url").value || el("artifact-sha").value ? {url:el("artifact-url").value, sha256:el("artifact-sha").value} : null, prompt: el("prompt").value
+      provider: el("provider").value, model: el("model").value, project: el("project").value, room: el("run-room").value, artifact: el("artifact-url").value || el("artifact-sha").value ? {url:el("artifact-url").value, sha256:el("artifact-sha").value} : null, prompt: el("prompt").value, collaborators:draftTeam, effort:el("effort").value
     });
     if (generation === selection) {
       el("prompt").value = "";
@@ -399,6 +408,113 @@ for (const decision of ["approve", "decline", "cancel", "resume"]) {
     }
   });
 }
+
+function setProviders(settings, preferred = settings.provider) {
+  providerOptions = settings.providers;
+  el("provider").replaceChildren(...providerOptions.map(item => new Option(item.name,item.id)));
+  if (preferred && providerOptions.some(item => item.id === preferred)) el("provider").value = preferred;
+  renderEffort();
+}
+
+function renderEffort() {
+  const format = providerOptions.find(item => item.id === el("provider").value)?.effort_format;
+  const prior = el("effort").value;
+  const options = format === "thinking" ? [new Option("Thinking on (supported models)", "on")] :
+    ["Minimal","Low","Medium","High"].map(label => new Option(label,label.toLowerCase()));
+  el("effort").replaceChildren(new Option("Provider default",""), ...(format ? options : []));
+  el("effort-field").hidden = !format;
+  if (Array.from(el("effort").options).some(option => option.value === prior)) el("effort").value = prior;
+}
+
+function renderDraftTeam() {
+  el("draft-count").hidden = draftTeam.length === 0;
+  el("draft-count").textContent = draftTeam.length;
+  el("draft-team").replaceChildren(...draftTeam.map((item,index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary";
+    button.textContent = "Remove " + item.name;
+    button.addEventListener("click", () => { draftTeam.splice(index,1); renderDraftTeam(); });
+    return button;
+  }));
+}
+el("launch-collaborator").addEventListener("click", () => {
+  el("launch-status").textContent = "";
+  el("launch-submit").textContent = active ? "Launch now" : "Add to next run";
+  el("draft-team").hidden = Boolean(active);
+  el("launch-dialog").showModal();
+});
+el("launch-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const input = {name:el("launch-name").value.trim(), objective:el("launch-task").value.trim()};
+  if (!input.name || !input.objective) return;
+  event.submitter.disabled = true;
+  try {
+    if (active) await api("runs/" + active + "/collaborators",input);
+    else { draftTeam.push(input); renderDraftTeam(); }
+    event.target.reset();
+    el("launch-dialog").close();
+  } catch (error) {
+    el("launch-status").textContent = error.message;
+  } finally {
+    event.submitter.disabled = false;
+  }
+});
+
+let currentFolder;
+let parentFolder;
+let browseSequence = 0;
+async function browse(path, search = "") {
+  const generation = ++browseSequence;
+  el("workspace-status").textContent = "Finding folders…";
+  try {
+    const result = await api("workspaces?" + new URLSearchParams({path, search}));
+    if (generation !== browseSequence) return;
+    currentFolder = result.path;
+    parentFolder = result.parent;
+    el("workspace-path").value = currentFolder;
+    el("workspace-up").hidden = !parentFolder;
+    el("select-workspace").hidden = !result.selectable;
+    el("workspace-folders").replaceChildren(...result.folders.map(folder => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "secondary";
+      button.textContent = folder.split("/").at(-1) + " ›";
+      button.title = folder;
+      button.addEventListener("click", () => {
+        el("workspace-filter").value = "";
+        browse(folder);
+      });
+      return button;
+    }));
+    el("workspace-status").textContent = result.folders.length ? "" : "No matching folders.";
+  } catch (error) {
+    if (generation === browseSequence) {
+      el("workspace-status").textContent = error.message;
+      el("workspace-folders").replaceChildren();
+      el("select-workspace").hidden = true;
+      el("workspace-up").hidden = true;
+    }
+  }
+}
+el("browse-workspace").addEventListener("click", () => {
+  el("workspace-picker").showModal();
+  el("workspace-path").value = el("project").value;
+  el("workspace-filter").value = "";
+  browse(el("project").value);
+});
+el("workspace-search").addEventListener("submit", event => {
+  event.preventDefault();
+  browse(el("workspace-path").value,el("workspace-filter").value);
+});
+el("workspace-up").addEventListener("click", () => {
+  el("workspace-filter").value = "";
+  if (parentFolder) browse(parentFolder);
+});
+el("select-workspace").addEventListener("click", () => {
+  if (currentFolder) el("project").value = currentFolder;
+  el("workspace-picker").close();
+});
 
 signedIn().catch(error => {
   signedOut();

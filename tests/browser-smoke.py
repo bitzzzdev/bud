@@ -33,13 +33,14 @@ class Model(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if "Tool recovery adviser" in body["messages"][0]["content"] or "tool recovery adviser" in body["messages"][0]["content"]:
-            self.send_json({"choices": [{"message": {"content": "Request one read operation."}}]})
+        if "advisory sub-agent" in body["messages"][0]["content"]:
+            assert "Inspect this fixture project" in body["messages"][1]["content"]
+            self.send_json({"choices": [{"message": {"content": "Check the second fixture."}}]})
             return
         assert body["stream"] is True
         assert [tool["function"]["name"] for tool in body["tools"]] == ["project_tool"]
         messages = body["messages"]
-        note = str(messages[-1]["content"])
+        note = "\n".join(str(message.get("content", "")) for message in messages if message["role"] == "user")
         if "after completion" in note:
             action = {"operation": "finish", "summary": "Follow-up completed."}
             text = "I received the follow-up after completion."
@@ -55,9 +56,10 @@ class Model(BaseHTTPRequestHandler):
             return
         call = {"index": 0, "id": "fixture-" + action["operation"],
                 "function": {"name": "project_tool", "arguments": json.dumps(action)}}
-        recovering = any("Tool recovery:" in str(message.get("content")) for message in messages)
-        batch = action["operation"] == "read" and "read the fixture" in note and not recovering
-        calls = [call, {**call, "index": 1, "id": "extra"}] if batch else [call]
+        batch = action["operation"] == "read" and "read the fixture" in note
+        calls = [call, {**call, "index": 1, "id": "extra", "function": {
+            "name": "project_tool", "arguments": json.dumps({"operation":"read","path":"second.txt"})
+        }}] if batch else [call]
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -102,6 +104,7 @@ with tempfile.TemporaryDirectory() as directory:
     project = root / "project"
     project.mkdir()
     (project / "fixture.txt").write_text("fixture contents\n")
+    (project / "second.txt").write_text("second contents\n")
     config = root / "desk.toml"
     config.write_text(f'''origin="{ORIGIN}"
 bind="127.0.0.1:3210"
@@ -116,7 +119,7 @@ bubblewrap="/usr/bin/bwrap"
 ''')
     password = subprocess.check_output([BINARY, "hash-password"], input=b"browser-fixture-password")
     env = {**os.environ, "DESK_CONFIG": str(config), "DESK_PASSWORD_HASH": password.decode().strip(),
-           "BUD_FIXTURE_PROJECT": str(project), "BUD_FIXTURE_ROOT": str(root)}
+           "BUD_SETTINGS_KEY": "12" * 32, "BUD_FIXTURE_PROJECT": str(project), "BUD_FIXTURE_ROOT": str(root)}
     processes = []
     try:
         # Fake OpenSSH transparently proxies port 3210 while the actual BUD web service

@@ -275,26 +275,42 @@ PYPG
         ;;
     *) die 'Invalid BUD_POSTGRES_MODE in runtime.env.' ;;
 esac
-stop_service() {
-    local service=$1 pid
-    if ! tmux -L "$socket" has-session -t "=$service" 2>/dev/null; then return; fi
-    pid=$(tmux -L "$socket" display-message -p -t "=$service:" '#{pane_pid}') ||
-        die "Could not identify the BUD $service process."
-    [[ $pid =~ ^[0-9]+$ ]] || die "Invalid BUD $service process ID."
-    kill -TERM "$pid" 2>/dev/null || true
-    for _ in {1..120}; do
-        if ! kill -0 "$pid" 2>/dev/null; then
-            if tmux -L "$socket" has-session -t "=$service" 2>/dev/null; then
-                tmux -L "$socket" kill-session -t "=$service"
-            fi
-            return
-        fi
-        sleep .25
-    done
-    die "BUD $service did not shut down. Check $root/$service.log before retrying."
+wait_for_listener_shutdown() {
+    local address=$1
+    [[ -n $address ]] || return 0
+    python3 - "$address" <<'PYWAIT'
+import socket, sys, time
+host, port = sys.argv[1].rsplit(":", 1)
+host = host.strip("[]")
+host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
+for _ in range(120):
+    try:
+        with socket.create_connection((host, int(port)), timeout=.25):
+            pass
+    except ConnectionRefusedError:
+        sys.exit(0)
+    time.sleep(.25)
+sys.exit("The previous BUD listener did not release " + sys.argv[1])
+PYWAIT
 }
 
-for service in web worker server; do stop_service "$service"; done
+stop_service() {
+    local service=$1 address=${2:-}
+    if ! tmux -L "$socket" has-session -t "=$service" 2>/dev/null; then return; fi
+    tmux -L "$socket" send-keys -t "=$service:" C-c || true
+    if tmux -L "$socket" has-session -t "=$service" 2>/dev/null; then
+        tmux -L "$socket" kill-session -t "=$service" || true
+    fi
+    wait_for_listener_shutdown "$address"
+}
+
+for service in web worker server; do
+    address=
+    if [[ -f "$service.log" ]]; then
+        address=$(sed -n 's/^Web API listening on //p' "$service.log" | tail -n 1)
+    fi
+    stop_service "$service" "$address"
+done
 if [[ $has_runtime == true && -f managed-agent.env ]]; then
     [[ -x ./bud-agent ]] || die 'The managed BUD Agent binary is missing.'
     . ./managed-agent.env
@@ -302,7 +318,7 @@ if [[ $has_runtime == true && -f managed-agent.env ]]; then
     if [[ ! -f agent/config.json ]]; then
         printf '%s\n' '{"update":"disable","permissions":[{"action":"bash","resource":"*","effect":"ask"},{"action":"edit","resource":"*","effect":"ask"},{"action":"external_directory","resource":"*","effect":"ask"}]}' > agent/config.json
     fi
-    stop_service agent
+    stop_service agent "127.0.0.1:$AGENT_PORT"
     : > agent.log
     tmux -L "$socket" new-session -d -s agent -c "$root" bash -c '
         exec >> agent.log 2>&1

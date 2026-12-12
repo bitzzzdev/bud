@@ -53,7 +53,7 @@ Loopback and HTTP authentication are transport controls. Workspace permissions a
 Run the single installer on Linux. It selects the release for the machine and verifies the SHA-256 checksums before installing the binaries.
 
 ```bash
-BUD_VERSION=v0.4.7-rc.6 bash setup-vps.sh
+BUD_VERSION=v0.4.7-rc.7 bash setup-vps.sh
 ```
 
 On x86_64 and ARM64, a new installation starts the private BUD Agent and dashboard, and sets the approved project root to `$BUD_HOME/projects`. Set `BUD_HOME` to choose an installation directory. Older releases and the other supported Linux architectures start the BUD worker available in those releases.

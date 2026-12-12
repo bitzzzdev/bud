@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 mod client;
+pub mod references;
 pub use client::ready;
 use client::{read, request};
 
@@ -187,18 +188,29 @@ pub async fn run(
     if !still_working {
         return Err("Run is no longer active".into());
     }
-    let skills: Vec<String> = app
+    let mut skills: Vec<String> = app
         .db
         .query_one("SELECT opencode_skills FROM runs WHERE id=$1", &[&id])
         .await
         .map_err(|_| "Could not load OpenCode skill attachments")?
         .get(0);
+    skills.extend(
+        references::skill_ids(
+            app,
+            directory.to_str().ok_or("Invalid project directory")?,
+            &text,
+        )
+        .await?,
+    );
+    skills.sort_unstable();
+    skills.dedup();
     let skills: Vec<_> = skills.into_iter().map(|id| json!({"id":id})).collect();
+    let files = references::files(app, &text).await?;
     request(
         app,
         reqwest::Method::POST,
         &format!("{path}/prompt"),
-        Some(json!({"id":durable_id,"text":text,"skills":skills})),
+        Some(json!({"id":durable_id,"text":text,"skills":skills,"files":files})),
     )
     .await?;
     let _ = crate::db::event(&app.db, id, "phase", "OpenCode is running the session.").await;

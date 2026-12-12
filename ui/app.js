@@ -7,6 +7,7 @@ let active = null;
 let stream;
 let shownStatus;
 let usesOpenCode = false;
+let activeProject = "";
 let listingSequence = 0;
 let latestWork = "";
 let selection = 0;
@@ -239,6 +240,7 @@ function updateComposer() {
 }
 
 function setStatus(run) {
+  activeProject = run.project || "";
   shownStatus = run.status;
   usesOpenCode = Boolean(run.opencode);
   refreshPermissions();
@@ -282,6 +284,7 @@ async function refreshState(id, generation) {
 async function viewRun(id) {
   const generation = ++selection;
   stream?.close();
+  hidePromptTags();
   const run = await api("runs/" + id);
   if (generation !== selection) return;
   if (active !== id) el("prompt").value = "";
@@ -343,6 +346,8 @@ async function viewRun(id) {
 }
 
 function newRun(clearUrl = true) {
+  hidePromptTags();
+  activeProject = "";
   if (setup?.native) api("skills").then(data => { skillData = data; displayRooms(); }).catch(() => {});
   selection++;
   active = null;
@@ -390,6 +395,7 @@ el("new").addEventListener("click", () => {
 el("refresh").addEventListener("click", () => listRuns().catch(error => notice(error.message)));
 el("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
+  hidePromptTags();
   const prompt = el("prompt").value.trim();
   if (!prompt) return;
   const idBeforeSend = active;
@@ -642,6 +648,107 @@ function clearOpenCodeSkills() {
 }
 el("project").addEventListener("input",clearOpenCodeSkills);
 el("select-workspace").addEventListener("click",clearOpenCodeSkills);
+
+const tagInput = el("prompt");
+const tagPanel = el("prompt-tags");
+let tagTimer;
+let tagVersion = 0;
+let tagFocus = -1;
+
+function hidePromptTags() {
+  clearTimeout(tagTimer);
+  tagVersion++;
+  tagFocus = -1;
+  tagInput.removeAttribute("aria-activedescendant");
+  tagPanel.replaceChildren();
+  tagPanel.hidden = true;
+}
+
+function suggestPromptTags() {
+  hidePromptTags();
+  const project = active ? activeProject : el("project").value;
+  if (!setup?.opencode || !project || tagInput.selectionStart !== tagInput.selectionEnd) return;
+  const end = tagInput.selectionEnd;
+  const match = /(?:^|\s)([$@]"(?:[^"\\]|\\.)*|\$[\w.-]*|@[^\s"]*)$/u.exec(tagInput.value.slice(0, end));
+  if (!match) return;
+  const version = tagVersion;
+  tagTimer = setTimeout(async () => {
+    const token = match[1];
+    const skill = token.startsWith("$");
+    const quoted = token[1] === '"';
+    let prefix = token.slice(1);
+    try {
+      if (quoted) prefix = JSON.parse(prefix + '"');
+      const params = new URLSearchParams({project, prefix});
+      const data = await api("opencode/" + (skill ? "skills" : "files") + "?" + params);
+      if (version !== tagVersion) return;
+      const query = prefix.toLowerCase();
+      const options = skill
+        ? data.skills
+          .filter(item => [item.id, item.name].some(value => value?.toLowerCase().includes(query)))
+          .slice(0, 25)
+          .map(item => ({label:item.name || item.id, title:item.description, tag:"$" + (/^[\w.-]+$/.test(item.id) ? item.id : JSON.stringify(item.id)) + " "}))
+        : data.files.map(item => ({
+          label:item.name + (item.directory ? "/" : ""), title:item.path,
+          tag:"@" + (item.directory ? JSON.stringify(item.path + "/").slice(0, -1) : JSON.stringify(item.path) + " "),
+          directory:item.directory
+        }));
+      if (!skill && !prefix) options.unshift({label:"Browse approved root", tag:"@~/", directory:true});
+      tagPanel.replaceChildren(...options.map((option, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.id = "prompt-tag-" + index;
+        button.setAttribute("role", "option");
+        button.setAttribute("aria-selected", "false");
+        button.tabIndex = -1;
+        button.textContent = option.label;
+        button.title = option.title || "";
+        button.addEventListener("mousedown", event => event.preventDefault());
+        button.addEventListener("click", () => {
+          if (version !== tagVersion) return;
+          tagInput.setRangeText(option.tag, end - token.length, end, "end");
+          tagInput.focus();
+          if (option.directory) suggestPromptTags();
+          else hidePromptTags();
+        });
+        return button;
+      }));
+      tagPanel.hidden = options.length === 0;
+    } catch (error) {
+      if (version !== tagVersion) return;
+      tagPanel.textContent = error.message;
+      tagPanel.hidden = false;
+    }
+  }, 160);
+}
+
+tagInput.addEventListener("input", suggestPromptTags);
+tagInput.addEventListener("click", suggestPromptTags);
+tagInput.addEventListener("blur", hidePromptTags);
+tagInput.addEventListener("keydown", event => {
+  if (tagPanel.hidden) return;
+  if (event.key === "Escape") {
+    hidePromptTags();
+    event.preventDefault();
+  }
+  const options = Array.from(tagPanel.querySelectorAll("button"));
+  if (!options.length) return;
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    tagFocus = tagFocus < 0 ? (step === 1 ? 0 : options.length - 1)
+      : (tagFocus + step + options.length) % options.length;
+    for (const [index, option] of options.entries()) option.setAttribute("aria-selected", String(index === tagFocus));
+    tagInput.setAttribute("aria-activedescendant", options[tagFocus].id);
+    options[tagFocus].scrollIntoView({block:"nearest"});
+  }
+  if (tagFocus >= 0 && (event.key === "Enter" || event.key === "Tab")) {
+    event.preventDefault();
+    options[tagFocus].click();
+  }
+});
+el("project").addEventListener("input", hidePromptTags);
+document.addEventListener("bud-signed-out", hidePromptTags);
 
 signedIn().catch(error => {
   signedOut();

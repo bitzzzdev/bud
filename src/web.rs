@@ -193,6 +193,7 @@ pub async fn serve(
         .route("/api/logout", post(logout))
         .route("/api/setup", get(setup))
         .route("/api/opencode/skills", get(opencode_skills))
+        .route("/api/opencode/files", get(opencode_files))
         .route("/api/opencode/config", post(configure_opencode))
         .route("/api/models/{provider}", get(models))
         .route("/api/runs", get(runs).post(create))
@@ -1311,6 +1312,20 @@ struct SkillLocation {
 
 async fn opencode_skills(State(web): State<Web>, Query(input): Query<SkillLocation>) -> Api {
     crate::opencode::skills(&web.app, &input.project)
+        .await
+        .map(Json)
+        .map_err(|message| invalid(&message))
+}
+
+#[derive(Deserialize)]
+struct FileLocation {
+    project: String,
+    #[serde(default)]
+    prefix: String,
+}
+
+async fn opencode_files(State(web): State<Web>, Query(input): Query<FileLocation>) -> Api {
+    crate::opencode::references::list(&web.app, &input.project, &input.prefix)
         .await
         .map(Json)
         .map_err(|message| invalid(&message))

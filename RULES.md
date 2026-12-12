@@ -7,3 +7,4 @@
 - Keep the runtime private and its credentials separate from BUD's. Preserve permission checks, owner authentication, and project boundaries.
 - Preserve existing data and interfaces through the migration. Verify parity before switching the default or retiring a legacy path.
 - Update `.progress.md` with completed work, the exact verification result, and remaining gaps. Use GitHub Actions on `dev` for build and test evidence before promotion.
+- Use OpenCode's native discovery for the runtime account's `~/.agents/skills/` and the working directory's `AGENTS.md`. Keep composer attachments within the configured OpenCode project root.

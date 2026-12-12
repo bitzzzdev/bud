@@ -84,3 +84,9 @@ Install the Bun version in `vendor/opencode/package.json` and run `bash setup-op
 The branding edits cover document and session titles, manifest names, terminal home branding, and CLI help. OpenCode package and protocol identifiers retain their upstream spelling for compatibility. BUD's web UI exposes project skill tagging and the configuration fields supported by the pinned API. See the parity matrix for remaining migration work.
 
 For releases, CI builds and exercises the runtime natively on Linux x86_64 and ARM64. A matching BUD version tag gates publishing on the full test workflow and the existing BUD build matrix. Runtime artifacts ship as `bud-opencode-linux-<arch>.tar.gz` with SHA-256 checksums. Back up the versioned source with `bash tools/archive-opencode.sh`.
+
+## Tag skills and files in the BUD composer
+
+Choose an OpenCode project, then type `$` at the beginning of the message or after whitespace. Select a skill from the list. OpenCode discovers skills in the runtime user's `~/.agents/skills/` directory, with one `SKILL.md` per skill folder. For the included systemd unit, this directory is `/var/lib/bud-opencode/.agents/skills/` and must be readable by the `bud-opencode` service account. OpenCode loads `AGENTS.md` from the working directory as project instructions.
+
+Type `@` to browse files in the current project. Choose **Browse approved root** or type an absolute VPS path to find a file in another workspace inside the configured OpenCode project root. Use the arrow keys and Enter to select a suggestion. Selected files are attached to the message through OpenCode. Both tags work on new messages and follow-ups.

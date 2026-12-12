@@ -17,6 +17,7 @@ BUD = Path(os.environ["BUD_BINARY"]).resolve()
 OPENCODE = Path(os.environ["OPENCODE_BINARY"]).resolve()
 SECRET = "fixture-opencode-password"
 ANSWER = "Fixture reply from the OpenCode runtime."
+GUIDANCE = "Fixture root AGENTS guidance marker"
 SENTINEL = "fixture-file-content-only-readable-through-the-tool"
 MODEL = "fixture"
 
@@ -29,6 +30,8 @@ class Provider(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         messages = request["messages"]
+        if "Check the attached fixture" in json.dumps(messages):
+            assert GUIDANCE in json.dumps(messages), "Workspace root AGENTS.md was not loaded"
         if any(message["role"] == "tool" for message in messages):
             assert SENTINEL in json.dumps(messages), messages
             frames = [({"role": "assistant", "content": ANSWER}, None), ({}, "stop")]
@@ -94,6 +97,15 @@ with tempfile.TemporaryDirectory(prefix="bud-opencode-") as temp:
     project = projects / "app"
     project.mkdir(parents=True)
     (project / "fixture.txt").write_text(SENTINEL + "\n")
+    (project / "AGENTS.md").write_text(GUIDANCE + "\n")
+    home_skill = root / ".agents" / "skills" / "fixture-home"
+    home_skill.mkdir(parents=True)
+    (home_skill / "SKILL.md").write_text("---\nname: fixture-home\ndescription: Home fixture skill\n---\nFixture instructions.\n")
+    other = projects / "other"
+    other.mkdir()
+    attached = other / "notes file.txt"
+    attached.write_text("Sibling project attachment.\n")
+    (root / "outside.txt").write_text("Outside the approved root.\n")
     (root / "config" / "opencode").mkdir(parents=True)
     model = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
     threading.Thread(target=model.serve_forever, daemon=True).start()
@@ -164,10 +176,22 @@ base="{model_url}"
         call(client, bud_url, "/api/login", {"email": "fixture@example.test", "password": password})
         from urllib.parse import urlencode
         skill_path = "/api/opencode/skills?" + urlencode({"project": str(project)})
-        wait(lambda: any(item["id"] == "opencode" for item in call(client, bud_url, skill_path)["skills"]))
+        wait(lambda: {"opencode", "fixture-home"} <= {item["id"] for item in call(client, bud_url, skill_path)["skills"]})
+        file_path = "/api/opencode/files?" + urlencode({"project": str(project), "prefix": str(other / "notes")})
+        assert any(item["path"] == str(attached) for item in call(client, bud_url, file_path)["files"])
+        for opener, url, expected in [
+            (anonymous, file_path, 401),
+            (client, "/api/opencode/files?" + urlencode({"project": str(project), "prefix": str(root / "outside")}), 400),
+        ]:
+            try:
+                call(opener, bud_url, url)
+                raise AssertionError("BUD allowed an unauthorized file search")
+            except HTTPError as e:
+                assert e.code == expected
+        print("Discovered home skills and suggested an approved sibling file.")
         assert call(client, bud_url, "/api/opencode/config", {"experimental": {"mcp_apps": False}})["updated"]
         record = call(client, bud_url, "/api/runs", {"opencode_skills": ["opencode"], "provider": "fixture", "model": MODEL,
-                      "prompt": "Reply with the fixture confirmation.", "project": str(project)})
+                      "prompt": f"Check the attached fixture $fixture-home @{json.dumps(str(attached))}", "project": str(project)})
         run = f"/api/runs/{record['id']}"
         wait(lambda: call(client, bud_url, run)["status"] == "waiting_approval")
         call(client, bud_url, run + "/decision", {"decision": "approve"})
@@ -189,9 +213,9 @@ base="{model_url}"
         history = call(client, runtime_url, history_path, basic=True)["data"]
         assert any(skill["id"] == "opencode" for item in history if item.get("type") == "user" for skill in item.get("skills", []))
         assert any(part.get("text") == ANSWER for item in history for part in item.get("content", [])), history
-        other = projects / "other"
+        assert any(skill["id"] == "fixture-home" for item in history if item.get("type") == "user" for skill in item.get("skills", []))
+        assert any(f["name"] == attached.name for item in history if item.get("type") == "user" for f in item.get("files", []))
         nested = project / "nested"
-        other.mkdir()
         nested.mkdir()
         for folder in (other, nested):
             (folder / "fixture.txt").write_text(SENTINEL + "\n")

@@ -214,3 +214,7 @@ button,input:not([type=checkbox],[type=radio]),textarea,select,.terminal-panel{b
 
 #runtime-permissions{padding:8px 16px;border:1px solid var(--line);margin:0 20px 10px}
 #runtime-permissions button{margin:6px 5px 0 0}
+
+#prompt-tags { max-height: 12rem; overflow: auto; padding: .35rem; }
+#prompt-tags button { display: block; width: 100%; text-align: left; }
+#prompt-tags button[aria-selected="true"] { outline: 2px solid currentColor; outline-offset: -2px; }

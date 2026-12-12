@@ -6,7 +6,7 @@ pub async fn list(app: &App, project: &str, prefix: &str) -> Result<Value, Strin
     if prefix.len() > 1024 || prefix.chars().any(char::is_control) {
         return Err("Enter a valid file path".into());
     }
-    let workspace = super::project(app, project)?.ok_or("Choose a BUD Agent project")?;
+    let workspace = super::selected_project(app, project)?;
     let (folder, filter) = prefix.rsplit_once('/').unwrap_or(("", prefix));
     let directory = if prefix.starts_with("~/") {
         let root = &app
@@ -21,7 +21,7 @@ pub async fn list(app: &App, project: &str, prefix: &str) -> Result<Value, Strin
     } else {
         workspace.join(folder)
     };
-    let directory = allowed_directory(app, &directory)?;
+    let directory = allowed_directory(app, &workspace, &directory)?;
     let mut entries = tokio::fs::read_dir(directory)
         .await
         .map_err(|_| "Cannot list this folder")?;
@@ -59,14 +59,28 @@ pub async fn list(app: &App, project: &str, prefix: &str) -> Result<Value, Strin
     )
 }
 
-fn allowed_directory(app: &App, candidate: &Path) -> Result<PathBuf, String> {
+fn allowed_directory(app: &App, workspace: &Path, candidate: &Path) -> Result<PathBuf, String> {
     let candidate = candidate.to_str().ok_or("Invalid file path")?;
     let path = app
         .config
         .project(candidate)?
         .ok_or("Choose a project folder")?;
-    super::project(app, path.to_str().ok_or("Invalid file path")?)?
-        .ok_or_else(|| "Choose a folder inside the configured BUD Agent root".into())
+    if path.starts_with(workspace) {
+        return Ok(path);
+    }
+    let shared = app
+        .config
+        .agent_runtime
+        .as_ref()
+        .ok_or("BUD Agent is unavailable")?;
+    if shared
+        .project_root
+        .canonicalize()
+        .is_ok_and(|root| path.starts_with(root))
+    {
+        return Ok(path);
+    }
+    Err("Choose a file inside the selected workspace or configured shared project root".into())
 }
 
 fn starts_word(text: &str, offset: usize) -> bool {
@@ -92,7 +106,7 @@ fn quoted_tags<'a>(text: &'a str, trigger: &'static str) -> impl Iterator<Item =
     })
 }
 
-pub async fn files(app: &App, text: &str) -> Result<Vec<Value>, String> {
+pub async fn files(app: &App, workspace: &Path, text: &str) -> Result<Vec<Value>, String> {
     let mut paths = std::collections::BTreeSet::new();
     for tag in quoted_tags(text, "@\"") {
         let path = Path::new(&tag);
@@ -103,7 +117,7 @@ pub async fn files(app: &App, text: &str) -> Result<Vec<Value>, String> {
             .canonicalize()
             .map_err(|_| "An attached file is unavailable")?;
         let parent = canonical.parent().ok_or("Invalid file attachment")?;
-        if allowed_directory(app, parent)? != parent {
+        if allowed_directory(app, workspace, parent)? != parent {
             return Err("An attached file changed location".into());
         }
         let info = tokio::fs::metadata(&canonical)

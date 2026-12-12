@@ -94,7 +94,7 @@ def stop(process):
 with tempfile.TemporaryDirectory(prefix="bud-agent-") as temp:
     root = Path(temp)
     projects = root / "projects"
-    project = projects / "app"
+    project = root / "separate workspace" / "app"
     project.mkdir(parents=True)
     (project / "fixture.txt").write_text(SENTINEL + "\n")
     (project / "AGENTS.md").write_text(GUIDANCE + "\n")
@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory(prefix="bud-agent-") as temp:
     home_skill.mkdir(parents=True)
     (home_skill / "SKILL.md").write_text("---\nname: fixture-home\ndescription: Home fixture skill\n---\nFixture instructions.\n")
     other = projects / "other"
-    other.mkdir()
+    other.mkdir(parents=True)
     attached = other / "notes file.txt"
     attached.write_text("Sibling project attachment.\n")
     (root / "outside.txt").write_text("Outside the approved root.\n")
@@ -121,6 +121,7 @@ workspace_root="{root}/workspaces"
 [agent_runtime]
 url="{runtime_url}"
 project_root="{projects}"
+allow_selected_projects=true
 [[providers]]
 id="fixture"
 name="Fixture"
@@ -177,6 +178,8 @@ base="{model_url}"
         from urllib.parse import urlencode
         skill_path = "/api/runtime/skills?" + urlencode({"project": str(project)})
         wait(lambda: {"opencode", "fixture-home"} <= {item["id"] for item in call(client, bud_url, skill_path)["skills"]})
+        current_files = "/api/runtime/files?" + urlencode({"project": str(project), "prefix": "AGENTS"})
+        assert any(item["path"] == str(project / "AGENTS.md") for item in call(client, bud_url, current_files)["files"])
         file_path = "/api/runtime/files?" + urlencode({"project": str(project), "prefix": str(other / "notes")})
         assert any(item["path"] == str(attached) for item in call(client, bud_url, file_path)["files"])
         for opener, url, expected in [

@@ -82,7 +82,9 @@ impl Config {
         if !(1..=32).contains(&config.max_main_agents) {
             return Err("max_main_agents must be between 1 and 32".into());
         }
-        if let Some(backend) = &config.agent_runtime {
+        if let Some(backend) = &mut config.agent_runtime {
+            backend.allow_selected_projects |=
+                std::env::var("BUD_AGENT_SELECTED_PROJECTS").as_deref() == Ok("1");
             backend.validate()?;
         }
         let origin = reqwest::Url::parse(&config.origin)?;

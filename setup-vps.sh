@@ -372,7 +372,10 @@ start_service() {
         set -e
         set -a
         . ./runtime.env
-        if [[ -f ./managed-agent.env ]]; then . ./managed-agent.env; fi
+        if [[ -f ./managed-agent.env ]]; then
+            . ./managed-agent.env
+            export BUD_AGENT_SELECTED_PROJECTS=1
+        fi
         export BUD_AGENT_BIN="$PWD/bud-agent"
         set +a
         export DESK_CONFIG="$PWD/desk.toml"

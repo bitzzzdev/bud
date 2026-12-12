@@ -13,6 +13,8 @@ use client::{read, request};
 pub struct Config {
     pub url: String,
     pub project_root: PathBuf,
+    #[serde(default)]
+    pub allow_selected_projects: bool,
 }
 
 impl Config {
@@ -41,11 +43,29 @@ pub fn project(app: &App, path: &str) -> Result<Option<PathBuf>, String> {
     let Some(path) = app.config.approved_project(path)? else {
         return Ok(None);
     };
+    if config.allow_selected_projects {
+        return Ok(Some(path));
+    }
     let root = config
         .project_root
         .canonicalize()
         .map_err(|_| "BUD Agent project root is unavailable")?;
     Ok(path.starts_with(root).then_some(path))
+}
+
+fn selected_project(app: &App, selection: &str) -> Result<PathBuf, String> {
+    if app.config.agent_runtime.is_none() {
+        return Err("BUD Agent is unavailable".into());
+    }
+    let directory = app
+        .config
+        .project(selection.trim())?
+        .ok_or("Select a project workspace first")?;
+    project(
+        app,
+        directory.to_str().ok_or("Invalid workspace directory")?,
+    )?
+    .ok_or_else(|| "This workspace is outside the configured BUD Agent project root".into())
 }
 
 pub async fn session(app: &App, id: &str) -> Result<Option<String>, String> {
@@ -205,7 +225,7 @@ pub async fn run(
     skills.sort_unstable();
     skills.dedup();
     let skills: Vec<_> = skills.into_iter().map(|id| json!({"id":id})).collect();
-    let files = references::files(app, &text).await?;
+    let files = references::files(app, &directory, &text).await?;
     request(
         app,
         reqwest::Method::POST,
@@ -333,7 +353,7 @@ fn current_turn<'a>(rows: &'a [Value], prompt: &str) -> Option<&'a [Value]> {
 }
 
 pub async fn skills(app: &App, path: &str) -> Result<Value, String> {
-    let directory = project(app, path)?.ok_or("Choose a project in the BUD Agent workspace")?;
+    let directory = selected_project(app, path)?;
     let query = reqwest::Url::parse_with_params(
         "http://127.0.0.1/api/skill",
         [("location[directory]", directory.to_string_lossy())],

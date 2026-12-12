@@ -722,6 +722,7 @@ function suggestPromptTags() {
   }, 160);
 }
 
+tagInput.addEventListener("focus", () => { el("run-options").open = false; });
 tagInput.addEventListener("input", suggestPromptTags);
 tagInput.addEventListener("click", suggestPromptTags);
 tagInput.addEventListener("blur", hidePromptTags);

@@ -16,6 +16,25 @@ const {chromium} = require("playwright");
       assert.equal(await page.title(), "BUD");
       return;
     }
+    if (mode === "opencode-tags") {
+      const {BUD_FIXTURE_URL, BUD_FIXTURE_PROJECT, BUD_FIXTURE_ATTACHMENT} = process.env;
+      await page.goto(BUD_FIXTURE_URL);
+      await page.locator("#email").fill("fixture@example.test");
+      await page.locator("#password").fill("fixture-bud-password");
+      await page.getByRole("button", {name:"Sign in"}).click();
+      await page.getByText("Project & attachments").click();
+      await page.locator("#project").fill(BUD_FIXTURE_PROJECT);
+      const prompt = page.locator("#prompt");
+      await prompt.fill("Review $");
+      await page.getByRole("option", {name:"fixture-home", exact:true}).click();
+      assert.equal(await prompt.inputValue(), "Review $fixture-home ");
+      await prompt.fill("Review $fixture-home @");
+      await page.getByRole("option", {name:"Browse approved root"}).click();
+      await page.getByRole("option", {name:"other/", exact:true}).click();
+      await page.getByRole("option", {name:"notes file.txt", exact:true}).click();
+      assert.equal(await prompt.inputValue(), "Review $fixture-home @" + JSON.stringify(BUD_FIXTURE_ATTACHMENT) + " ");
+      return;
+    }
     const fetched = [];
     page.on("request", request => fetched.push(request.url()));
     await page.goto("http://127.0.0.1:3210/");

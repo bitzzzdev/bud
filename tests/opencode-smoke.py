@@ -189,6 +189,13 @@ base="{model_url}"
             except HTTPError as e:
                 assert e.code == expected
         print("Discovered home skills and suggested an approved sibling file.")
+        if os.environ.get("NODE_PATH"):
+            subprocess.run(
+                ["node", str(Path(__file__).with_name("browser-smoke.cjs")), "opencode-tags"],
+                env={**os.environ, "BUD_FIXTURE_URL": bud_url, "BUD_FIXTURE_PROJECT": str(project),
+                     "BUD_FIXTURE_ATTACHMENT": str(attached)},
+                check=True,
+            )
         assert call(client, bud_url, "/api/opencode/config", {"experimental": {"mcp_apps": False}})["updated"]
         record = call(client, bud_url, "/api/runs", {"opencode_skills": ["opencode"], "provider": "fixture", "model": MODEL,
                       "prompt": f"Check the attached fixture $fixture-home @{json.dumps(str(attached))}", "project": str(project)})

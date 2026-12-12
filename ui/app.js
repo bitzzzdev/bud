@@ -727,9 +727,10 @@ tagInput.addEventListener("click", suggestPromptTags);
 tagInput.addEventListener("blur", hidePromptTags);
 tagInput.addEventListener("keydown", event => {
   if (tagPanel.hidden) return;
-  if (event.key === "Escape") {
+  if (["ArrowLeft", "ArrowRight", "Home", "End", "Escape"].includes(event.key)) {
     hidePromptTags();
-    event.preventDefault();
+    if (event.key === "Escape") event.preventDefault();
+    return;
   }
   const options = Array.from(tagPanel.querySelectorAll("button"));
   if (!options.length) return;

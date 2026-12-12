@@ -138,6 +138,20 @@ CREATE TABLE IF NOT EXISTS custom_providers (
     effort_format text NOT NULL DEFAULT ''
 );
 
-ALTER TABLE runs ADD COLUMN IF NOT EXISTS opencode_session text;
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS agent_runtime_session text;
 
-ALTER TABLE runs ADD COLUMN IF NOT EXISTS opencode_skills text[] NOT NULL DEFAULT '{}';
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS agent_runtime_skills text[] NOT NULL DEFAULT '{}';
+
+-- Upgrade prior runtime rows while keeping the release-candidate columns for rollback.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'runs' AND column_name = 'opencode_session') THEN
+        EXECUTE 'UPDATE runs SET agent_runtime_session=opencode_session WHERE agent_runtime_session IS NULL AND opencode_session IS NOT NULL';
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'runs' AND column_name = 'opencode_skills') THEN
+        EXECUTE 'UPDATE runs SET agent_runtime_skills=opencode_skills WHERE agent_runtime_skills=ARRAY[]::text[] AND cardinality(opencode_skills)>0';
+    END IF;
+END $$;
+UPDATE runs SET task=jsonb_set(task, '{worker}', '"agent_runtime"') WHERE task->>'worker'='opencode';

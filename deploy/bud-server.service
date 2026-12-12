@@ -1,7 +1,7 @@
 [Unit]
-Description=BUD server with a private OpenCode runtime
-Requires=bud-opencode.service
-After=network-online.target bud-opencode.service
+Description=BUD server with a private BUD Agent runtime
+Requires=bud-agent.service
+After=network-online.target bud-agent.service
 
 [Service]
 Type=simple

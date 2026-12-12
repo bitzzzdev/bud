@@ -16,9 +16,9 @@ Use **Browse VPS** in **Project & attachments** to find a workspace. The model p
 
 In **Settings → Project access**, an owner can enable automatic approval for new runs with a selected project. BUD still limits file access to that project and uses the existing registered development checks. Fresh workspaces and attached release binaries continue to ask for approval.
 
-## OpenCode runtime preview
+## BUD Agent
 
-BUD can optionally route approved projects to a pinned OpenCode v2.5.1 server. The existing runtime remains available while this integration is verified. See the [repository audit, feature-parity matrix, and installation and rollback instructions](docs/opencode-migration.md).
+The VPS setup installs BUD Agent on Linux x86_64 and ARM64. See the [runtime and deployment guide](docs/agent-runtime.md) and [contributions and attribution](CONTRIBUTIONS.md).
 
 ## Local setup
 

@@ -50,8 +50,8 @@ key_env = "OPENROUTER_API_KEY"
 # [native.checks]
 # "fizz test" = ["/usr/local/bin/fizz", "test"]
 
-# Opt-in OpenCode runtime for new runs inside this directory. The backend needs
+# Opt-in BUD Agent runtime for new runs inside this directory. The backend needs
 # its own unprivileged account, project access, and configured model providers.
-# [opencode]
+# [agent_runtime]
 # url = "http://127.0.0.1:4096"
 # project_root = "/srv/bud-projects"

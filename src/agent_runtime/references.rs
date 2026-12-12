@@ -6,14 +6,14 @@ pub async fn list(app: &App, project: &str, prefix: &str) -> Result<Value, Strin
     if prefix.len() > 1024 || prefix.chars().any(char::is_control) {
         return Err("Enter a valid file path".into());
     }
-    let workspace = super::project(app, project)?.ok_or("Choose an OpenCode project")?;
+    let workspace = super::project(app, project)?.ok_or("Choose a BUD Agent project")?;
     let (folder, filter) = prefix.rsplit_once('/').unwrap_or(("", prefix));
     let directory = if prefix.starts_with("~/") {
         let root = &app
             .config
-            .opencode
+            .agent_runtime
             .as_ref()
-            .ok_or("OpenCode is unavailable")?
+            .ok_or("BUD Agent is unavailable")?
             .project_root;
         root.join(folder.strip_prefix("~/").unwrap_or(""))
     } else if prefix.starts_with('/') {
@@ -66,7 +66,7 @@ fn allowed_directory(app: &App, candidate: &Path) -> Result<PathBuf, String> {
         .project(candidate)?
         .ok_or("Choose a project folder")?;
     super::project(app, path.to_str().ok_or("Invalid file path")?)?
-        .ok_or_else(|| "Choose a folder inside the configured OpenCode root".into())
+        .ok_or_else(|| "Choose a folder inside the configured BUD Agent root".into())
 }
 
 fn starts_word(text: &str, offset: usize) -> bool {

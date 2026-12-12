@@ -1,17 +1,17 @@
 [Unit]
-Description=BUD private OpenCode runtime
+Description=BUD private BUD Agent runtime
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=bud-opencode
-Group=bud-opencode
-EnvironmentFile=/etc/bud/opencode.env
-Environment=HOME=/var/lib/bud-opencode
-StateDirectory=bud-opencode
+User=bud-agent
+Group=bud-agent
+EnvironmentFile=/etc/bud/agent_runtime.env
+Environment=HOME=/var/lib/bud-agent
+StateDirectory=bud-agent
 WorkingDirectory=/srv/bud-projects
-ExecStart=/usr/local/bin/bud-opencode serve --hostname 127.0.0.1 --port 4096
+ExecStart=/usr/local/bin/bud-agent serve --hostname 127.0.0.1 --port 4096
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=yes

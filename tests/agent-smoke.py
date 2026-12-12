@@ -1,4 +1,4 @@
-"""Integration smoke test with the real pinned OpenCode server and a loopback model."""
+"""Integration smoke test with the real pinned BUD Agent server and a loopback model."""
 import base64
 import http.cookiejar
 import json
@@ -14,9 +14,9 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 BUD = Path(os.environ["BUD_BINARY"]).resolve()
-OPENCODE = Path(os.environ["OPENCODE_BINARY"]).resolve()
-SECRET = "fixture-opencode-password"
-ANSWER = "Fixture reply from the OpenCode runtime."
+OPENCODE = Path(os.environ["BUD_AGENT_BINARY"]).resolve()
+SECRET = "fixture-runtime-password"
+ANSWER = "Fixture reply from the BUD Agent runtime."
 GUIDANCE = "Fixture root AGENTS guidance marker"
 SENTINEL = "fixture-file-content-only-readable-through-the-tool"
 MODEL = "fixture"
@@ -78,7 +78,7 @@ def wait(action):
         except (URLError, ConnectionError, TimeoutError):
             pass
         time.sleep(.25)
-    raise RuntimeError("Timed out waiting for the BUD/OpenCode fixture")
+    raise RuntimeError("Timed out waiting for the BUD/BUD Agent fixture")
 
 
 def stop(process):
@@ -91,7 +91,7 @@ def stop(process):
             process.wait()
 
 
-with tempfile.TemporaryDirectory(prefix="bud-opencode-") as temp:
+with tempfile.TemporaryDirectory(prefix="bud-agent-") as temp:
     root = Path(temp)
     projects = root / "projects"
     project = projects / "app"
@@ -118,7 +118,7 @@ with tempfile.TemporaryDirectory(prefix="bud-opencode-") as temp:
 bind="127.0.0.1:{bud_port}"
 owner_email="fixture@example.test"
 workspace_root="{root}/workspaces"
-[opencode]
+[agent_runtime]
 url="{runtime_url}"
 project_root="{projects}"
 [[providers]]
@@ -139,7 +139,7 @@ base="{model_url}"
     password = "fixture-bud-password"
     hashed = subprocess.check_output([BUD, "hash-password"], input=password.encode()).decode().strip()
     bud_env = {**os.environ, "DESK_CONFIG": str(config),
-               "DESK_PASSWORD_HASH": hashed, "BUD_OPENCODE_PASSWORD": SECRET}
+               "DESK_PASSWORD_HASH": hashed, "BUD_AGENT_PASSWORD": SECRET}
     client = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()))
     anonymous = build_opener()
     runtime = bud = None
@@ -147,11 +147,11 @@ base="{model_url}"
         runtime = subprocess.Popen([OPENCODE, "serve", "--hostname", "127.0.0.1", "--port",
                                     str(runtime_port)], env=runtime_env, cwd=project)
         info = wait(lambda: call(client, runtime_url, "/api/info", basic=True))
-        tag = (Path(__file__).resolve().parents[1] / "opencode.lock").read_text().splitlines()[0]
+        tag = (Path(__file__).resolve().parents[1] / "agent.lock").read_text().splitlines()[0]
         assert info["version"] == tag.removeprefix("v")
         try:
             call(anonymous, runtime_url, "/api/session")
-            raise AssertionError("OpenCode accepted anonymous access")
+            raise AssertionError("BUD Agent accepted anonymous access")
         except HTTPError as e:
             assert e.code == 401
 
@@ -175,13 +175,13 @@ base="{model_url}"
             assert e.code == 401
         call(client, bud_url, "/api/login", {"email": "fixture@example.test", "password": password})
         from urllib.parse import urlencode
-        skill_path = "/api/opencode/skills?" + urlencode({"project": str(project)})
+        skill_path = "/api/runtime/skills?" + urlencode({"project": str(project)})
         wait(lambda: {"opencode", "fixture-home"} <= {item["id"] for item in call(client, bud_url, skill_path)["skills"]})
-        file_path = "/api/opencode/files?" + urlencode({"project": str(project), "prefix": str(other / "notes")})
+        file_path = "/api/runtime/files?" + urlencode({"project": str(project), "prefix": str(other / "notes")})
         assert any(item["path"] == str(attached) for item in call(client, bud_url, file_path)["files"])
         for opener, url, expected in [
             (anonymous, file_path, 401),
-            (client, "/api/opencode/files?" + urlencode({"project": str(project), "prefix": str(root / "outside")}), 400),
+            (client, "/api/runtime/files?" + urlencode({"project": str(project), "prefix": str(root / "outside")}), 400),
         ]:
             try:
                 call(opener, bud_url, url)
@@ -191,13 +191,13 @@ base="{model_url}"
         print("Discovered home skills and suggested an approved sibling file.")
         if os.environ.get("NODE_PATH"):
             subprocess.run(
-                ["node", str(Path(__file__).with_name("browser-smoke.cjs")), "opencode-tags"],
+                ["node", str(Path(__file__).with_name("browser-smoke.cjs")), "runtime-tags"],
                 env={**os.environ, "BUD_FIXTURE_URL": bud_url, "BUD_FIXTURE_PROJECT": str(project),
                      "BUD_FIXTURE_ATTACHMENT": str(attached)},
                 check=True,
             )
-        assert call(client, bud_url, "/api/opencode/config", {"experimental": {"mcp_apps": False}})["updated"]
-        record = call(client, bud_url, "/api/runs", {"opencode_skills": ["opencode"], "provider": "fixture", "model": MODEL,
+        assert call(client, bud_url, "/api/runtime/config", {"experimental": {"mcp_apps": False}})["updated"]
+        record = call(client, bud_url, "/api/runs", {"agent_runtime_skills": ["opencode"], "provider": "fixture", "model": MODEL,
                       "prompt": f"Check the attached fixture $fixture-home @{json.dumps(str(attached))}", "project": str(project)})
         run = f"/api/runs/{record['id']}"
         wait(lambda: call(client, bud_url, run)["status"] == "waiting_approval")
@@ -254,7 +254,7 @@ base="{model_url}"
         call(client, bud_url, overlapping + "/decision", {"decision": "decline"})
         print("Separate projects ran concurrently; a nested project waited for cancellation.")
         sample = subprocess.check_output(["ps", "-o", "rss=", "-p", f"{bud.pid},{runtime.pid}"], text=True)
-        print("Combined BUD and OpenCode fixture RSS in KiB:", sum(map(int, sample.split())))
+        print("Combined BUD and BUD Agent fixture RSS in KiB:", sum(map(int, sample.split())))
 
         stop(bud)
         bud = None
@@ -263,8 +263,8 @@ base="{model_url}"
         runtime = subprocess.Popen([OPENCODE, "serve", "--hostname", "127.0.0.1", "--port",
                                     str(runtime_port)], env=runtime_env, cwd=project)
         assert wait(lambda: call(client, runtime_url, history_path, basic=True))["data"] == history
-        print("The real OpenCode read tool returned fixture content to the next model turn.")
-        print("OpenCode is the authoritative session store across client and runtime restart.")
+        print("The real BUD Agent read tool returned fixture content to the next model turn.")
+        print("BUD Agent is the authoritative session store across client and runtime restart.")
     finally:
         stop(bud)
         stop(runtime)

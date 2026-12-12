@@ -1,3 +1,4 @@
+mod agent_runtime;
 mod agents;
 mod artifact;
 mod checkpoint;
@@ -5,7 +6,6 @@ mod command_review;
 mod config;
 mod db;
 mod native;
-mod opencode;
 mod provider;
 mod settings;
 mod skill_sources;
@@ -48,11 +48,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("Start BUD with server --tui to enable terminal attachment".into());
         }
         let backend = config
-            .opencode
+            .agent_runtime
             .as_ref()
-            .ok_or("Configure an OpenCode backend first")?;
+            .ok_or("Configure the BUD Agent backend first")?;
         let status = tokio::process::Command::new(
-            std::env::var_os("BUD_OPENCODE_BIN").unwrap_or_else(|| "bud-opencode".into()),
+            std::env::var_os("BUD_AGENT_BIN").unwrap_or_else(|| "bud-agent".into()),
         )
         .arg("--server")
         .arg(&backend.url)
@@ -62,16 +62,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .iter()
                 .any(|value| name == *value)
         }))
-        .env("OPENCODE_PASSWORD", std::env::var("BUD_OPENCODE_PASSWORD")?)
+        .env("OPENCODE_PASSWORD", agent_runtime::password()?)
         .status()
         .await?;
         return if status.success() {
             Ok(())
         } else {
-            Err(format!("OpenCode terminal exited with {status}").into())
+            Err(format!("BUD Agent terminal exited with {status}").into())
         };
     }
-    if role == "web" && config.opencode.is_some() {
+    if role == "web" && config.agent_runtime.is_some() {
         let response = http.get(&config.origin).send().await?;
         if !response.status().is_success() {
             return Err("Start BUD with server --web before opening the dashboard".into());
@@ -96,7 +96,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     _ => return Err(format!("Unknown server option: {flag}").into()),
                 }
             }
-            opencode::ready(&app).await?;
+            agent_runtime::ready(&app).await?;
             web::initialize(&app).await?;
             tokio::select! {
                 result=web::serve(app.clone(),dashboard,tui)=>result,

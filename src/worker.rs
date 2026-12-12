@@ -20,7 +20,7 @@ use tokio::{
 #[serde(rename_all = "snake_case")]
 enum Adapter {
     Bud,
-    Opencode,
+    AgentRuntime,
     Codex,
     Openai,
 }
@@ -56,7 +56,7 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
             UPDATE runs SET status=CASE
                 WHEN status IN ('working','interrupting') AND task->>'worker'='bud' THEN
                     CASE WHEN EXISTS(SELECT 1 FROM native_checkpoints WHERE run_id=runs.id AND pending) THEN 'paused' ELSE 'delegated' END
-                WHEN status IN ('working','interrupting') AND task->>'worker'='opencode' THEN 'delegated'
+                WHEN status IN ('working','interrupting') AND task->>'worker'='agent_runtime' THEN 'delegated'
                 WHEN status='planning' THEN 'queued'
                 ELSE 'interrupted' END
             WHERE status IN ('planning','working','interrupting') RETURNING id,status
@@ -167,9 +167,9 @@ async fn handle_run(app: &App, row: tokio_postgres::Row) -> db::Result<()> {
     };
     let status: String = row.get(1);
     let task: Option<Value> = row.get(5);
-    let is_opencode = task
+    let is_agent_runtime = task
         .as_ref()
-        .is_some_and(|task| task["worker"] == "opencode");
+        .is_some_and(|task| task["worker"] == "agent_runtime");
     let operation = async {
         if status == "planning" {
             plan(app, &run).await
@@ -181,14 +181,14 @@ async fn handle_run(app: &App, row: tokio_postgres::Row) -> db::Result<()> {
         output=operation=>Some(output),
         outcome=monitor(app,&run.id,&status)=>{outcome?;None},
     };
-    if is_opencode && !matches!(&result, Some(Ok(()))) {
+    if is_agent_runtime && !matches!(&result, Some(Ok(()))) {
         // Retain the project reservation until the runtime confirms it has stopped.
         loop {
-            match crate::opencode::stop(app, &run.id).await {
+            match crate::agent_runtime::stop(app, &run.id).await {
                 Ok(()) => break,
                 Err(error) => {
                     eprintln!(
-                        "OpenCode interruption not confirmed for {}: {error}",
+                        "BUD Agent interruption not confirmed for {}: {error}",
                         run.id
                     );
                     sleep(Duration::from_secs(3)).await;
@@ -236,13 +236,13 @@ fn bounded(value: &str, limit: usize) -> String {
 
 async fn plan(app: &App, run: &Run) -> Result<(), String> {
     let id = &run.id;
-    let use_opencode =
-        run.artifact.is_none() && crate::opencode::project(app, &run.project)?.is_some();
-    if app.config.native.is_some() || use_opencode {
+    let use_agent_runtime =
+        run.artifact.is_none() && crate::agent_runtime::project(app, &run.project)?.is_some();
+    if app.config.native.is_some() || use_agent_runtime {
         let project = app.config.approved_project(&run.project)?;
         let task = Task {
-            worker: if use_opencode {
-                Adapter::Opencode
+            worker: if use_agent_runtime {
+                Adapter::AgentRuntime
             } else {
                 Adapter::Bud
             },
@@ -330,8 +330,8 @@ async fn plan(app: &App, run: &Run) -> Result<(), String> {
 async fn delegate(app: &App, run: &Run, task: Option<Value>) -> Result<(), String> {
     let task: Task = serde_json::from_value(task.ok_or("Delegation has no persisted task")?)
         .map_err(|_| "Stored task is invalid")?;
-    if matches!(task.worker, Adapter::Opencode) {
-        let result = crate::opencode::run(
+    if matches!(task.worker, Adapter::AgentRuntime) {
+        let result = crate::agent_runtime::run(
             app,
             &run.id,
             &run.project,
@@ -385,7 +385,7 @@ async fn delegate(app: &App, run: &Run, task: Option<Value>) -> Result<(), Strin
         return change(app, &run.id, "working", status, kind, &answer, None).await;
     }
     let result = match task.worker {
-        Adapter::Bud | Adapter::Opencode => unreachable!(),
+        Adapter::Bud | Adapter::AgentRuntime => unreachable!(),
         Adapter::Codex => {
             let config = app
                 .config

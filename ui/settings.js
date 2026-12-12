@@ -99,13 +99,13 @@ el("custom-provider-form").addEventListener("submit", async event => {
   finally { event.submitter.disabled = false; }
 });
 
-el("opencode-config").addEventListener("submit",async event=>{
+el("runtime-config").addEventListener("submit",async event=>{
   event.preventDefault();
   event.submitter.disabled=true;
   try {
-    await api("opencode/config",JSON.parse(el("opencode-config-patch").value));
-    el("opencode-config-patch").value="";
-    settingStatus("OpenCode configuration saved.");
+    await api("runtime/config",JSON.parse(el("runtime-config-patch").value));
+    el("runtime-config-patch").value="";
+    settingStatus("BUD Agent configuration saved.");
   } catch(error) { settingStatus(error.message); }
   finally { event.submitter.disabled=false; }
 });

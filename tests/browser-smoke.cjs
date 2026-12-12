@@ -16,7 +16,7 @@ const {chromium} = require("playwright");
       assert.equal(await page.title(), "BUD");
       return;
     }
-    if (mode === "opencode-tags") {
+    if (mode === "runtime-tags") {
       const {BUD_FIXTURE_URL, BUD_FIXTURE_PROJECT, BUD_FIXTURE_ATTACHMENT} = process.env;
       await page.goto(BUD_FIXTURE_URL);
       await page.locator("#email").fill("fixture@example.test");

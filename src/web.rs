@@ -192,9 +192,9 @@ pub async fn serve(
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/setup", get(setup))
-        .route("/api/opencode/skills", get(opencode_skills))
-        .route("/api/opencode/files", get(opencode_files))
-        .route("/api/opencode/config", post(configure_opencode))
+        .route("/api/runtime/skills", get(agent_runtime_skills))
+        .route("/api/runtime/files", get(agent_runtime_files))
+        .route("/api/runtime/config", post(configure_agent_runtime))
         .route("/api/models/{provider}", get(models))
         .route("/api/runs", get(runs).post(create))
         .route("/api/runs/{id}", get(detail))
@@ -202,7 +202,7 @@ pub async fn serve(
         .route("/api/runs/{id}/decision", post(decide))
         .route(
             "/api/runs/{id}/permissions",
-            get(opencode_permissions).post(opencode_reply),
+            get(agent_runtime_permissions).post(agent_runtime_reply),
         )
         .route("/api/runs/{id}/followup", post(followup))
         .route("/api/runs/{id}/collaborators", post(add_collaborator))
@@ -413,7 +413,7 @@ async fn setup(State(web): State<Web>) -> Json<Value> {
     let config = &web.app.config;
     Json(json!({
         "providers":config.providers.iter().map(|p|json!({"id":p.id,"name":p.name})).collect::<Vec<_>>(),
-        "opencode":config.opencode.is_some(),"terminal":crate::terminal::available(&web.app),"native":config.native.is_some(),"codex":config.codex.is_some(),"openai":config.openai_worker.is_some()
+        "agent_runtime":config.agent_runtime.is_some(),"terminal":crate::terminal::available(&web.app),"native":config.native.is_some(),"codex":config.codex.is_some(),"openai":config.openai_worker.is_some()
     }))
 }
 
@@ -493,7 +493,8 @@ struct Create {
     #[serde(default)]
     effort: String,
     #[serde(default)]
-    opencode_skills: Vec<String>,
+    #[serde(alias = "opencode_skills")]
+    agent_runtime_skills: Vec<String>,
 }
 
 async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
@@ -536,25 +537,25 @@ async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
         .as_deref()
         .and_then(std::path::Path::to_str)
         .unwrap_or("");
-    if !input.opencode_skills.is_empty() {
+    if !input.agent_runtime_skills.is_empty() {
         if input.artifact.is_some()
-            || input.opencode_skills.len() > 32
-            || input.opencode_skills.iter().any(|item| {
+            || input.agent_runtime_skills.len() > 32
+            || input.agent_runtime_skills.iter().any(|item| {
                 item.is_empty() || item.len() > 255 || item.chars().any(char::is_control)
             })
         {
             return Err(invalid(
-                "Select up to 32 OpenCode skills for a run without an artifact",
+                "Select up to 32 BUD Agent skills for a run without an artifact",
             ));
         }
-        let catalog = crate::opencode::skills(&web.app, project)
+        let catalog = crate::agent_runtime::skills(&web.app, project)
             .await
             .map_err(|message| invalid(&message))?;
         let available = catalog["skills"]
             .as_array()
-            .ok_or(invalid("OpenCode skills are unavailable"))?;
+            .ok_or(invalid("BUD Agent skills are unavailable"))?;
         if !input
-            .opencode_skills
+            .agent_runtime_skills
             .iter()
             .all(|id| available.iter().any(|item| item["id"] == *id))
         {
@@ -586,7 +587,7 @@ async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
     let artifact = input.artifact.map(|artifact| json!(artifact));
     let id = Uuid::new_v4().to_string();
     web.app.db.execute(
-        "WITH added AS (INSERT INTO runs (id,status,provider,model,prompt,project,artifact,room,effort,opencode_skills) VALUES ($1,'queued',$2,$3,$4,$5,$6,$7,$9,$10) RETURNING id)
+        "WITH added AS (INSERT INTO runs (id,status,provider,model,prompt,project,artifact,room,effort,agent_runtime_skills) VALUES ($1,'queued',$2,$3,$4,$5,$6,$7,$9,$10) RETURNING id)
          , remembered AS (
             INSERT INTO preferences (singleton,provider,model)
             SELECT true,$2,$3 FROM added
@@ -600,7 +601,7 @@ async fn create(State(web): State<Web>, Json(input): Json<Create>) -> Api {
          INSERT INTO events (run_id,kind,body)
          SELECT id,'queued','Run queued on the VPS' FROM added UNION ALL
          SELECT run_id,'collaborator',name || ' · Assigned: ' || objective FROM team",
-        &[&id,&input.provider,&model,&prompt,&project,&artifact,&input.room.trim(),&collaborators,&input.effort,&input.opencode_skills]
+        &[&id,&input.provider,&model,&prompt,&project,&artifact,&input.room.trim(),&collaborators,&input.effort,&input.agent_runtime_skills]
     ).await.map_err(unavailable)?;
     Ok(Json(json!({"id":id})))
 }
@@ -626,12 +627,12 @@ async fn detail(State(web): State<Web>, Path(id): Path<String>) -> Api {
     details["project"] = json!(project);
     details["interactive"] = json!(
         task.as_ref()
-            .is_none_or(|task| task["worker"] == "bud" || task["worker"] == "opencode")
+            .is_none_or(|task| task["worker"] == "bud" || task["worker"] == "agent_runtime")
     );
     details["room"] = json!(row_room);
-    details["opencode"] = json!(
+    details["agent_runtime"] = json!(
         task.as_ref()
-            .is_some_and(|task| task["worker"] == "opencode")
+            .is_some_and(|task| task["worker"] == "agent_runtime")
     );
     if details["status"] == "waiting_approval" {
         details["approval"] = task.unwrap_or(Value::Null);
@@ -739,7 +740,7 @@ async fn decide(
                 return Err(invalid("Resume note must fit in 2,000 bytes"));
             }
             let count=db.execute(
-                "WITH changed AS (UPDATE runs SET status='delegated' WHERE id=$1 AND status='paused' AND task->>'worker' IN ('bud','opencode') RETURNING id),
+                "WITH changed AS (UPDATE runs SET status='delegated' WHERE id=$1 AND status='paused' AND task->>'worker' IN ('bud','agent_runtime') RETURNING id),
                  state AS (UPDATE native_checkpoints SET state=state || jsonb_build_object('stalls',0,'recent_actions','[]'::jsonb,
                       'activity',CASE WHEN pending THEN 'An action may have been interrupted. Inspect the project before continuing.' ELSE state->>'activity' END,
                       'resume_note',COALESCE(NULLIF($2,''),state->>'resume_note',''),
@@ -862,10 +863,10 @@ async fn followup(
         "WITH changed AS (
             UPDATE runs SET status=CASE
                 WHEN status='working' THEN 'interrupting'
-                WHEN status IN ('paused','completed','failed','interrupted','cancelled') AND task->>'worker' IN ('bud','opencode') THEN 'delegated'
+                WHEN status IN ('paused','completed','failed','interrupted','cancelled') AND task->>'worker' IN ('bud','agent_runtime') THEN 'delegated'
                 WHEN status IN ('planning','paused','completed','failed','interrupted','cancelled') THEN 'queued'
                 ELSE status END
-            WHERE id=$1 AND (task IS NULL OR task->>'worker' IN ('bud','opencode'))
+            WHERE id=$1 AND (task IS NULL OR task->>'worker' IN ('bud','agent_runtime'))
             RETURNING id,status
          ), reset AS (
             UPDATE native_checkpoints SET pending=false,state=state || jsonb_build_object(
@@ -923,7 +924,7 @@ async fn get_settings(State(web): State<Web>) -> Api {
         .map_err(|e| error(StatusCode::SERVICE_UNAVAILABLE, &e))?;
     Ok(Json(
         json!({"providers":providers,"provider":provider,"model":model,"worker":worker,
-        "origin":app.config.origin,"projects":app.config.native.is_some() || app.config.opencode.is_some() || app.config.codex.is_some() || app.config.project_root.is_some(),
+        "origin":app.config.origin,"projects":app.config.native.is_some() || app.config.agent_runtime.is_some() || app.config.codex.is_some() || app.config.project_root.is_some(),
         "can_save_keys":std::env::var_os("BUD_SETTINGS_KEY").is_some()}),
     ))
 }
@@ -1270,32 +1271,32 @@ async fn workspaces(State(web): State<Web>, Query(input): Query<WorkspaceQuery>)
     ))
 }
 
-async fn opencode_permissions(State(web): State<Web>, Path(id): Path<String>) -> Api {
-    if crate::opencode::session(&web.app, &id)
+async fn agent_runtime_permissions(State(web): State<Web>, Path(id): Path<String>) -> Api {
+    if crate::agent_runtime::session(&web.app, &id)
         .await
         .map_err(|message| error(StatusCode::BAD_GATEWAY, &message))?
         .is_none()
     {
         return Ok(Json(json!({"data":[]})));
     }
-    crate::opencode::permissions(&web.app, &id)
+    crate::agent_runtime::permissions(&web.app, &id)
         .await
         .map(Json)
         .map_err(|message| error(StatusCode::BAD_GATEWAY, &message))
 }
 
 #[derive(Deserialize)]
-struct OpenCodeReply {
+struct RuntimeReply {
     permission: String,
     decision: String,
 }
 
-async fn opencode_reply(
+async fn agent_runtime_reply(
     State(web): State<Web>,
     Path(id): Path<String>,
-    Json(input): Json<OpenCodeReply>,
+    Json(input): Json<RuntimeReply>,
 ) -> Api {
-    crate::opencode::reply(&web.app, &id, &input.permission, &input.decision)
+    crate::agent_runtime::reply(&web.app, &id, &input.permission, &input.decision)
         .await
         .map_err(|message| error(StatusCode::BAD_REQUEST, &message))?;
     Ok(Json(json!({"updated":true})))
@@ -1310,8 +1311,8 @@ struct SkillLocation {
     project: String,
 }
 
-async fn opencode_skills(State(web): State<Web>, Query(input): Query<SkillLocation>) -> Api {
-    crate::opencode::skills(&web.app, &input.project)
+async fn agent_runtime_skills(State(web): State<Web>, Query(input): Query<SkillLocation>) -> Api {
+    crate::agent_runtime::skills(&web.app, &input.project)
         .await
         .map(Json)
         .map_err(|message| invalid(&message))
@@ -1324,17 +1325,17 @@ struct FileLocation {
     prefix: String,
 }
 
-async fn opencode_files(State(web): State<Web>, Query(input): Query<FileLocation>) -> Api {
-    crate::opencode::references::list(&web.app, &input.project, &input.prefix)
+async fn agent_runtime_files(State(web): State<Web>, Query(input): Query<FileLocation>) -> Api {
+    crate::agent_runtime::references::list(&web.app, &input.project, &input.prefix)
         .await
         .map(Json)
         .map_err(|message| invalid(&message))
 }
 
-async fn configure_opencode(State(web): State<Web>, Json(patch): Json<Value>) -> Api {
+async fn configure_agent_runtime(State(web): State<Web>, Json(patch): Json<Value>) -> Api {
     let fields = patch
         .as_object()
-        .ok_or(invalid("Enter an OpenCode configuration object"))?;
+        .ok_or(invalid("Enter an BUD Agent configuration object"))?;
     let valid = fields.iter().all(|(key, value)| match key.as_str() {
         "shell" => value.is_null() || value.is_string(),
         "agents" => value.as_object().is_some_and(|agents| {
@@ -1356,10 +1357,10 @@ async fn configure_opencode(State(web): State<Web>, Json(patch): Json<Value>) ->
     });
     if fields.is_empty() || !valid {
         return Err(invalid(
-            "Use supported OpenCode shell, agent model, or experimental settings",
+            "Use supported BUD Agent shell, agent model, or experimental settings",
         ));
     }
-    crate::opencode::configure(&web.app, patch)
+    crate::agent_runtime::configure(&web.app, patch)
         .await
         .map_err(|message| invalid(&message))?;
     Ok(Json(json!({"updated":true})))

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 mod client;
 pub mod references;
-pub use client::ready;
+pub use client::{password, ready};
 use client::{read, request};
 
 #[derive(Deserialize)]
@@ -17,7 +17,7 @@ pub struct Config {
 
 impl Config {
     pub fn validate(&self) -> Result<(), &'static str> {
-        let url = reqwest::Url::parse(&self.url).map_err(|_| "Invalid OpenCode URL")?;
+        let url = reqwest::Url::parse(&self.url).map_err(|_| "Invalid BUD Agent URL")?;
         if url.scheme() != "http"
             || url.host_str() != Some("127.0.0.1")
             || url.port().is_none()
@@ -28,14 +28,14 @@ impl Config {
             || url.password().is_some()
             || !self.project_root.is_absolute()
         {
-            return Err("OpenCode requires a 127.0.0.1 HTTP origin and an absolute project_root");
+            return Err("BUD Agent requires a 127.0.0.1 HTTP origin and an absolute project_root");
         }
         Ok(())
     }
 }
 
 pub fn project(app: &App, path: &str) -> Result<Option<PathBuf>, String> {
-    let Some(config) = &app.config.opencode else {
+    let Some(config) = &app.config.agent_runtime else {
         return Ok(None);
     };
     let Some(path) = app.config.approved_project(path)? else {
@@ -44,16 +44,16 @@ pub fn project(app: &App, path: &str) -> Result<Option<PathBuf>, String> {
     let root = config
         .project_root
         .canonicalize()
-        .map_err(|_| "OpenCode project root is unavailable")?;
+        .map_err(|_| "BUD Agent project root is unavailable")?;
     Ok(path.starts_with(root).then_some(path))
 }
 
 pub async fn session(app: &App, id: &str) -> Result<Option<String>, String> {
     app.db
-        .query_opt("SELECT opencode_session FROM runs WHERE id=$1", &[&id])
+        .query_opt("SELECT agent_runtime_session FROM runs WHERE id=$1", &[&id])
         .await
         .map(|row| row.and_then(|row| row.get(0)))
-        .map_err(|_| "Could not read OpenCode session link".into())
+        .map_err(|_| "Could not read BUD Agent session link".into())
 }
 
 pub async fn stop(app: &App, id: &str) -> Result<(), String> {
@@ -72,7 +72,7 @@ pub async fn stop(app: &App, id: &str) -> Result<(), String> {
 pub async fn permissions(app: &App, id: &str) -> Result<Value, String> {
     let session = session(app, id)
         .await?
-        .ok_or("Run has no OpenCode session")?;
+        .ok_or("Run has no BUD Agent session")?;
     let response = read(
         request(
             app,
@@ -85,7 +85,7 @@ pub async fn permissions(app: &App, id: &str) -> Result<Value, String> {
     .await?;
     let data = response["data"]
         .as_array()
-        .ok_or("OpenCode did not return permission requests")?;
+        .ok_or("BUD Agent did not return permission requests")?;
     Ok(
         json!({"data":data.iter().map(|entry|json!({"id":entry["id"],"action":entry["action"],"resources":entry["resources"]})).collect::<Vec<_>>()}),
     )
@@ -103,7 +103,7 @@ pub async fn reply(app: &App, id: &str, permission: &str, decision: &str) -> Res
     }
     let session = session(app, id)
         .await?
-        .ok_or("Run has no OpenCode session")?;
+        .ok_or("Run has no BUD Agent session")?;
     request(
         app,
         reqwest::Method::POST,
@@ -123,7 +123,7 @@ pub async fn run(
     prompt: &str,
 ) -> Result<String, String> {
     let directory =
-        project(app, path)?.ok_or("Select a project inside the configured OpenCode root")?;
+        project(app, path)?.ok_or("Select a project inside the configured BUD Agent root")?;
     let existing = session(app, id).await?;
     let session = if let Some(session) = existing {
         session
@@ -156,14 +156,14 @@ pub async fn run(
             .filter(|s| {
                 s.starts_with("ses_") && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
             })
-            .ok_or("OpenCode did not return a valid session ID")?;
+            .ok_or("BUD Agent did not return a valid session ID")?;
         app.db
             .execute(
-                "UPDATE runs SET opencode_session=$2 WHERE id=$1",
+                "UPDATE runs SET agent_runtime_session=$2 WHERE id=$1",
                 &[&id, &session],
             )
             .await
-            .map_err(|_| "Could not save OpenCode session link")?;
+            .map_err(|_| "Could not save BUD Agent session link")?;
         session.to_owned()
     };
     let note = app
@@ -190,9 +190,9 @@ pub async fn run(
     }
     let mut skills: Vec<String> = app
         .db
-        .query_one("SELECT opencode_skills FROM runs WHERE id=$1", &[&id])
+        .query_one("SELECT agent_runtime_skills FROM runs WHERE id=$1", &[&id])
         .await
-        .map_err(|_| "Could not load OpenCode skill attachments")?
+        .map_err(|_| "Could not load BUD Agent skill attachments")?
         .get(0);
     skills.extend(
         references::skill_ids(
@@ -213,7 +213,7 @@ pub async fn run(
         Some(json!({"id":durable_id,"text":text,"skills":skills,"files":files})),
     )
     .await?;
-    let _ = crate::db::event(&app.db, id, "phase", "OpenCode is running the session.").await;
+    let _ = crate::db::event(&app.db, id, "phase", "BUD Agent is running the session.").await;
     let _ = crate::db::event(&app.db, id, "response_start", "").await;
     let wait_path = format!("/api/experimental/session/{session}/wait");
     let wait = request(app, reqwest::Method::POST, &wait_path, None);
@@ -232,7 +232,7 @@ pub async fn run(
         }
     }
     let rows = messages(app, &path).await?;
-    let turn = current_turn(&rows, &durable_id).ok_or("OpenCode has not delivered this prompt")?;
+    let turn = current_turn(&rows, &durable_id).ok_or("BUD Agent has not delivered this prompt")?;
     projection.record(app, id, turn).await?;
     for message in turn {
         if message["type"] != "assistant" {
@@ -240,7 +240,7 @@ pub async fn run(
         }
         if message["error"].is_object() {
             return Err(
-                "OpenCode reported a model execution error. Inspect its session for details."
+                "BUD Agent reported a model execution error. Inspect its session for details."
                     .into(),
             );
         }
@@ -256,7 +256,7 @@ pub async fn run(
             }
         }
     }
-    Err("OpenCode finished without a visible assistant reply".into())
+    Err("BUD Agent finished without a visible assistant reply".into())
 }
 
 #[derive(Default)]
@@ -288,20 +288,20 @@ impl Projection {
                             delta.chars().filter(|&c| c != '\0').take(24000).collect();
                         crate::db::event(&app.db, id, "response_delta", &safe)
                             .await
-                            .map_err(|_| "Could not save streamed OpenCode response")?;
+                            .map_err(|_| "Could not save streamed BUD Agent response")?;
                         *position = text.len();
                     }
                 } else if part["type"] == "tool" && self.tools.insert(key) {
                     let label: String = part["name"]
                         .as_str()
-                        .unwrap_or("OpenCode tool")
+                        .unwrap_or("BUD Agent tool")
                         .chars()
                         .filter(|&c| c != '\0')
                         .take(250)
                         .collect();
                     crate::db::event(&app.db, id, "tool", &label)
                         .await
-                        .map_err(|_| "Could not save OpenCode tool call")?;
+                        .map_err(|_| "Could not save BUD Agent tool call")?;
                 }
             }
         }
@@ -323,7 +323,7 @@ async fn messages(app: &App, path: &str) -> Result<Vec<Value>, String> {
     response["data"]
         .as_array()
         .cloned()
-        .ok_or("OpenCode did not return session messages".into())
+        .ok_or("BUD Agent did not return session messages".into())
 }
 
 fn current_turn<'a>(rows: &'a [Value], prompt: &str) -> Option<&'a [Value]> {
@@ -333,7 +333,7 @@ fn current_turn<'a>(rows: &'a [Value], prompt: &str) -> Option<&'a [Value]> {
 }
 
 pub async fn skills(app: &App, path: &str) -> Result<Value, String> {
-    let directory = project(app, path)?.ok_or("Choose a project in the OpenCode workspace")?;
+    let directory = project(app, path)?.ok_or("Choose a project in the BUD Agent workspace")?;
     let query = reqwest::Url::parse_with_params(
         "http://127.0.0.1/api/skill",
         [("location[directory]", directory.to_string_lossy())],
@@ -343,7 +343,7 @@ pub async fn skills(app: &App, path: &str) -> Result<Value, String> {
     let result = read(request(app, reqwest::Method::GET, &endpoint, None).await?).await?;
     let skills = result["data"]
         .as_array()
-        .ok_or("OpenCode did not return a skill list")?;
+        .ok_or("BUD Agent did not return a skill list")?;
     Ok(
         json!({"skills":skills.iter().map(|item|json!({"id":item["id"],"name":item["name"],"description":item["description"]})).collect::<Vec<_>>()}),
     )

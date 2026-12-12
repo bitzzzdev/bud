@@ -43,6 +43,11 @@ trap 'find "$scratch" -depth -delete' EXIT
 
 download_asset() {
     local file=$1
+    if [[ -n ${BUD_RELEASE_DIR:-} ]]; then
+        [[ -f "$BUD_RELEASE_DIR/$file" ]] || return 4
+        cp -- "$BUD_RELEASE_DIR/$file" "$scratch/$file"
+        return
+    fi
     if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
         local args=()
         [[ $version == latest ]] || args+=("$version")
@@ -56,23 +61,28 @@ download_asset() {
     return 1
 }
 
-install_release() {
-    local archive="bud-linux-$arch.tar.gz"
-    [[ -n $arch ]] || return 4
-    download_asset "$archive" || return "$?"
+verify_archive() {
+    local archive=$1
     download_asset "$archive.sha256" || die 'Release archive exists but its checksum could not be obtained.'
     local expected actual
     read -r expected _ < "$scratch/$archive.sha256"
     [[ $expected =~ ^[0-9a-f]{64}$ ]] || die 'Malformed release checksum.'
     actual=$(sha256sum "$scratch/$archive")
     [[ ${actual%% *} == "$expected" ]] || die 'Release checksum mismatch.'
+}
+
+install_release() {
+    local archive="bud-linux-$arch.tar.gz"
+    [[ -n $arch ]] || return 4
+    download_asset "$archive" || return "$?"
+    verify_archive "$archive"
     mkdir "$scratch/release"
     for member in bud desk.example.toml compose.yaml; do
         tar -xOzf "$scratch/$archive" "$member" > "$scratch/release/$member" || die "Missing release member: $member"
     done
+    release_version=$(tar -xOzf "$scratch/$archive" bud-version 2>/dev/null) || release_version=
     if [[ $version == latest ]]; then
-        local release_version lowest
-        release_version=$(tar -xOzf "$scratch/$archive" bud-version 2>/dev/null) || release_version=
+        local lowest
         if [[ ! $release_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             printf 'Latest release predates this installer.\n'
             return 4
@@ -106,6 +116,7 @@ build_source() {
     install -m 600 "$source/desk.example.toml" "$scratch/built/desk.example.toml"
     install -m 600 "$source/deploy/compose.yaml" "$scratch/built/compose.yaml"
     payload="$scratch/built"
+    source_checkout=$source
 }
 
 if install_release; then
@@ -119,6 +130,32 @@ else
     printf 'Matching release unavailable. Building from source.\n'
     build_source
 fi
+
+agent_payload=
+case "$arch" in
+    x86_64|aarch64)
+        if [[ -n ${source_checkout:-} && -x "$source_checkout/tools/build-agent.sh" ]]; then
+            bash "$source_checkout/tools/build-agent.sh" "$scratch/bud-agent"
+            agent_payload="$scratch/bud-agent"
+        elif [[ -n ${release_version:-} ]]; then
+            version="v$release_version"
+            agent_archive="bud-agent-linux-$arch.tar.gz"
+            if download_asset "$agent_archive"; then
+                verify_archive "$agent_archive"
+                tar -xOzf "$scratch/$agent_archive" bud-agent > "$scratch/bud-agent" || die 'BUD Agent is missing from the release archive.'
+                chmod 700 "$scratch/bud-agent"
+                "$scratch/bud-agent" --help | grep -F 'BUD runtime command line interface' >/dev/null || die 'Invalid BUD Agent executable.'
+                agent_payload="$scratch/bud-agent"
+            else
+                status=$?
+                [[ $status == 4 ]] || die 'BUD Agent download failed.'
+                if tar -tzf "$scratch/bud-linux-$arch.tar.gz" bud-agent-required >/dev/null 2>&1; then
+                    die 'This release is missing its matching BUD Agent archive.'
+                fi
+            fi
+        fi
+        ;;
+esac
 
 mkdir -p "$root/workspaces" "$root/projects"
 if [[ ! -f "$root/desk.toml" ]]; then
@@ -169,6 +206,35 @@ PYPG
     mv -- "$root/runtime.env.new" "$root/runtime.env"
     unset key hash database_url
 fi
+has_runtime=false
+if grep -Eq '^[[:space:]]*\[(agent_runtime|opencode)\]' "$root/desk.toml"; then
+    has_runtime=true
+fi
+if [[ -n $agent_payload ]]; then
+    install -m 700 "$agent_payload" "$root/bud-agent.new"
+    mv -- "$root/bud-agent.new" "$root/bud-agent"
+    if [[ $has_runtime == false ]]; then
+        [[ $(id -u) != 0 ]] || die 'Run the managed BUD Agent as an unprivileged user.'
+        if [[ ! -f "$root/managed-agent.env" ]]; then
+            agent_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+            {
+                printf 'AGENT_PORT=%s\n' "$agent_port"
+                printf 'BUD_AGENT_PASSWORD=%s\n' "$(openssl rand -hex 32)"
+            } > "$root/managed-agent.env.new"
+            mv -- "$root/managed-agent.env.new" "$root/managed-agent.env"
+        fi
+        . "$root/managed-agent.env"
+        python3 - "$root" "$AGENT_PORT" <<'PYAGENT'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+with (root / "desk.toml").open("a") as config:
+    config.write("\n[agent_runtime]\n")
+    config.write("url = " + json.dumps("http://127.0.0.1:" + sys.argv[2]) + "\n")
+    config.write("project_root = " + json.dumps(str(root / "projects")) + "\n")
+PYAGENT
+        has_runtime=true
+    fi
+fi
 chmod 600 "$root/runtime.env" "$root/desk.toml"
 install -m 700 "$payload/bud" "$root/bud.new"
 mv -- "$root/bud.new" "$root/bud"
@@ -209,11 +275,41 @@ PYPG
         ;;
     *) die 'Invalid BUD_POSTGRES_MODE in runtime.env.' ;;
 esac
-if tmux -L "$socket" has-session -t =web 2>/dev/null; then
-    tmux -L "$socket" kill-session -t =web
-fi
-if tmux -L "$socket" has-session -t =worker 2>/dev/null; then
-    tmux -L "$socket" kill-session -t =worker
+for service in web worker server; do
+    if tmux -L "$socket" has-session -t "=$service" 2>/dev/null; then
+        tmux -L "$socket" kill-session -t "=$service"
+    fi
+done
+if [[ $has_runtime == true && -f managed-agent.env ]]; then
+    [[ -x ./bud-agent ]] || die 'The managed BUD Agent binary is missing.'
+    . ./managed-agent.env
+    mkdir -p agent/data agent/config agent/cache agent/state
+    if [[ ! -f agent/config.json ]]; then
+        printf '%s\n' '{"update":"disable","permissions":[{"action":"bash","resource":"*","effect":"ask"},{"action":"edit","resource":"*","effect":"ask"},{"action":"external_directory","resource":"*","effect":"ask"}]}' > agent/config.json
+    fi
+    if tmux -L "$socket" has-session -t =agent 2>/dev/null; then
+        tmux -L "$socket" kill-session -t =agent
+    fi
+    : > agent.log
+    tmux -L "$socket" new-session -d -s agent -c "$root" bash -c '
+        exec >> agent.log 2>&1
+        set -e
+        . ./managed-agent.env
+        exec env -i PATH="$PATH" HOME="$HOME" LANG="${LANG:-C.UTF-8}" \
+            XDG_DATA_HOME="$PWD/agent/data" XDG_CONFIG_HOME="$PWD/agent/config" \
+            XDG_CACHE_HOME="$PWD/agent/cache" XDG_STATE_HOME="$PWD/agent/state" \
+            OPENCODE_CONFIG="$PWD/agent/config.json" OPENCODE_PASSWORD="$BUD_AGENT_PASSWORD" \
+            "$PWD/bud-agent" serve --hostname 127.0.0.1 --port "$AGENT_PORT"
+    '
+    for attempt in {1..30}; do
+        if printf 'user = "opencode:%s"\n' "$BUD_AGENT_PASSWORD" |
+            curl --config - --silent --fail --max-time 2 "http://127.0.0.1:$AGENT_PORT/api/info" >/dev/null; then
+            break
+        fi
+        tmux -L "$socket" has-session -t =agent 2>/dev/null || die "BUD Agent exited. See $root/agent.log."
+        [[ $attempt != 30 ]] || die "BUD Agent did not become ready. See $root/agent.log."
+        sleep 1
+    done
 fi
 start_service() {
     local service=$1 marker=$2
@@ -225,8 +321,13 @@ start_service() {
         set -e
         set -a
         . ./runtime.env
+        if [[ -f ./managed-agent.env ]]; then . ./managed-agent.env; fi
+        export BUD_AGENT_BIN="$PWD/bud-agent"
         set +a
         export DESK_CONFIG="$PWD/desk.toml"
+        if [[ "$2" == server ]]; then
+            exec ./bud server --web --tui
+        fi
         exec ./bud "$2"
     ' bud-start "$logfile" "$service" || die "Could not launch BUD $service. See $logfile."
 
@@ -242,7 +343,12 @@ start_service() {
     die "BUD $service did not become ready. See $logfile."
 }
 
-start_service web 'Web API listening on '
-start_service worker 'Commander worker started'
-grep -m 1 '^Web API listening on ' "$root/web.log"
+if [[ $has_runtime == true ]]; then
+    start_service server 'Web API listening on '
+    grep -m 1 '^Web API listening on ' "$root/server.log"
+else
+    start_service web 'Web API listening on '
+    start_service worker 'Commander worker started'
+    grep -m 1 '^Web API listening on ' "$root/web.log"
+fi
 printf 'BUD is ready. Use setup-client.sh on your device. Logs are in %s.\n' "$root"

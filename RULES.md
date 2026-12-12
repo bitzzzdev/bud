@@ -1,10 +1,10 @@
 # BUD workspace rules
 
 - Read this file and `.progress.md` before editing. Use the applicable skills from [bitzzzdev/skills](https://github.com/bitzzzdev/skills).
-- BUD owns authentication, project access, scheduling, remote clients, and deployment. The BUD-maintained OpenCode runtime owns model execution, tools, permissions, and session state.
-- Maintain the backend in `vendor/opencode`. Record deliberate runtime version changes and upstream provenance in `opencode.lock`. Keep the upstream license and provenance. Deploy the chosen build with upstream auto-update disabled.
-- Use OpenCode's supported APIs and reuse its clients for execution and interaction. Keep the Rust integration narrow.
+- BUD owns authentication, project access, scheduling, remote clients, and deployment. The BUD-maintained BUD Agent runtime owns model execution, tools, permissions, and session state.
+- Maintain the backend in `vendor/bud-agent`. Record deliberate runtime version changes and upstream provenance in `agent.lock`. Keep the upstream license and provenance. Deploy the chosen build with upstream auto-update disabled.
+- Use BUD Agent's supported APIs and reuse its clients for execution and interaction. Keep the Rust integration narrow.
 - Keep the runtime private and its credentials separate from BUD's. Preserve permission checks, owner authentication, and project boundaries.
 - Preserve existing data and interfaces through the migration. Verify parity before switching the default or retiring a legacy path.
 - Update `.progress.md` with completed work, the exact verification result, and remaining gaps. Use GitHub Actions on `dev` for build and test evidence before promotion.
-- Use OpenCode's native discovery for the runtime account's `~/.agents/skills/` and the working directory's `AGENTS.md`. Keep composer attachments within the configured OpenCode project root.
+- Use BUD Agent's native discovery for the runtime account's `~/.agents/skills/` and the working directory's `AGENTS.md`. Keep composer attachments within the configured BUD Agent project root.

@@ -1,6 +1,10 @@
 use crate::App;
 use serde_json::Value;
 
+pub fn password() -> Result<String, std::env::VarError> {
+    std::env::var("BUD_AGENT_PASSWORD").or_else(|_| std::env::var("BUD_OPENCODE_PASSWORD"))
+}
+
 pub(super) async fn request(
     app: &App,
     method: reqwest::Method,
@@ -9,13 +13,12 @@ pub(super) async fn request(
 ) -> Result<reqwest::Response, String> {
     let config = app
         .config
-        .opencode
+        .agent_runtime
         .as_ref()
-        .ok_or("OpenCode backend is not configured")?;
-    let password = std::env::var("BUD_OPENCODE_PASSWORD")
-        .map_err(|_| "Set BUD_OPENCODE_PASSWORD for the OpenCode backend")?;
+        .ok_or("BUD Agent backend is not configured")?;
+    let password = password().map_err(|_| "Set BUD_AGENT_PASSWORD for the BUD Agent backend")?;
     if password.len() < 16 {
-        return Err("BUD_OPENCODE_PASSWORD must be at least 16 bytes".into());
+        return Err("BUD_AGENT_PASSWORD must be at least 16 bytes".into());
     }
     let request = app
         .http
@@ -37,10 +40,10 @@ pub(super) async fn request(
     let response = request
         .send()
         .await
-        .map_err(|_| "Could not reach the local OpenCode backend")?;
+        .map_err(|_| "Could not reach the local BUD Agent backend")?;
     if !response.status().is_success() {
         return Err(format!(
-            "OpenCode returned HTTP {} for {}",
+            "BUD Agent returned HTTP {} for {}",
             response.status().as_u16(),
             path.split('?').next().unwrap_or("request")
         ));
@@ -53,25 +56,25 @@ pub(super) async fn read(mut response: reqwest::Response) -> Result<Value, Strin
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|_| "Could not read OpenCode response")?
+        .map_err(|_| "Could not read BUD Agent response")?
     {
         if bytes.len() + chunk.len() > 8 * 1024 * 1024 {
-            return Err("OpenCode response exceeded 8 MiB".into());
+            return Err("BUD Agent response exceeded 8 MiB".into());
         }
         bytes.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&bytes).map_err(|_| "Invalid OpenCode response".into())
+    serde_json::from_slice(&bytes).map_err(|_| "Invalid BUD Agent response".into())
 }
 
 pub async fn ready(app: &App) -> Result<(), String> {
     let data = read(request(app, reqwest::Method::GET, "/api/info", None).await?).await?;
-    let tag = include_str!("../../opencode.lock")
+    let tag = include_str!("../../agent.lock")
         .lines()
         .next()
-        .ok_or("Missing OpenCode pin")?;
+        .ok_or("Missing BUD Agent pin")?;
     let version = tag.trim_start_matches('v');
     if data["version"] != version {
-        return Err(format!("BUD requires OpenCode {version}"));
+        return Err(format!("BUD requires BUD Agent {version}"));
     }
     Ok(())
 }

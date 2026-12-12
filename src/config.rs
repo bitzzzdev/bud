@@ -30,7 +30,8 @@ pub struct Config {
     pub codex: Option<Codex>,
     pub terminal_shell: Option<PathBuf>,
     pub native: Option<Native>,
-    pub opencode: Option<crate::opencode::Config>,
+    #[serde(alias = "opencode")]
+    pub agent_runtime: Option<crate::agent_runtime::Config>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -81,7 +82,7 @@ impl Config {
         if !(1..=32).contains(&config.max_main_agents) {
             return Err("max_main_agents must be between 1 and 32".into());
         }
-        if let Some(backend) = &config.opencode {
+        if let Some(backend) = &config.agent_runtime {
             backend.validate()?;
         }
         let origin = reqwest::Url::parse(&config.origin)?;

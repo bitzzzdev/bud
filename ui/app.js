@@ -6,7 +6,7 @@ let catalog = [];
 let active = null;
 let stream;
 let shownStatus;
-let usesOpenCode = false;
+let usesAgentRuntime = false;
 let activeProject = "";
 let listingSequence = 0;
 let latestWork = "";
@@ -57,8 +57,8 @@ async function signedIn() {
   el("desk").hidden = false;
   setProviders(settings);
   el("project-field").hidden = !settings.projects;
-  el("opencode-skill-picker").hidden = !setup.opencode;
-  el("opencode-config").hidden = !setup.opencode;
+  el("runtime-skill-picker").hidden = !setup.agent_runtime;
+  el("runtime-config").hidden = !setup.agent_runtime;
   el("browse-workspace").hidden = !settings.projects;
   el("free").checked = el("provider").value === "kilo" && !settings.model;
   newRun(false);
@@ -242,7 +242,7 @@ function updateComposer() {
 function setStatus(run) {
   activeProject = run.project || "";
   shownStatus = run.status;
-  usesOpenCode = Boolean(run.opencode);
+  usesAgentRuntime = Boolean(run.agent_runtime);
   refreshPermissions();
   interactive = run.interactive;
   el("run-working").hidden = !workStages[run.status];
@@ -252,9 +252,9 @@ function setStatus(run) {
   if (interactive) document.querySelector(".composer-controls").append(el("send"));
   updateComposer();
   el("context").textContent = [run.name, run.model, run.room, run.project, run.status.replaceAll("_", " ")].filter(Boolean).join(" · ");
-  const pending = run.status === "waiting_approval" && ["codex", "bud", "opencode"].includes(run.approval?.worker);
+  const pending = run.status === "waiting_approval" && ["codex", "bud", "agent_runtime"].includes(run.approval?.worker);
   el("approval").hidden = !pending;
-  const native = ["bud", "opencode"].includes(run.approval?.worker);
+  const native = ["bud", "agent_runtime"].includes(run.approval?.worker);
   el("approval-question").textContent = native
     ? run.project ? "Allow BUD to edit this project and run isolated development checks?"
       : "Allow BUD to work in a fresh workspace and run isolated development checks?"
@@ -352,7 +352,7 @@ function newRun(clearUrl = true) {
   selection++;
   active = null;
   draftTeam = [];
-  clearOpenCodeSkills();
+  clearRuntimeSkills();
   renderDraftTeam();
   stream?.close();
   if (clearUrl) {
@@ -361,7 +361,7 @@ function newRun(clearUrl = true) {
     history.replaceState(null, "", url);
   }
   shownStatus = null;
-  usesOpenCode = false;
+  usesAgentRuntime = false;
   refreshPermissions();
   latestWork = "";
   el("prompt").value = "";
@@ -412,7 +412,7 @@ el("composer").addEventListener("submit", async (event) => {
       return;
     }
     const {id} = await api("runs", {
-      provider: el("provider").value, model: el("model").value, project: el("project").value, room: el("run-room").value, artifact: el("artifact-url").value || el("artifact-sha").value ? {url:el("artifact-url").value, sha256:el("artifact-sha").value} : null, prompt: el("prompt").value, collaborators:draftTeam, effort:el("effort").value, opencode_skills:Array.from(el("opencode-skills").selectedOptions, option => option.value)
+      provider: el("provider").value, model: el("model").value, project: el("project").value, room: el("run-room").value, artifact: el("artifact-url").value || el("artifact-sha").value ? {url:el("artifact-url").value, sha256:el("artifact-sha").value} : null, prompt: el("prompt").value, collaborators:draftTeam, effort:el("effort").value, agent_runtime_skills:Array.from(el("runtime-skills").selectedOptions, option => option.value)
     });
     if (generation === selection) {
       el("prompt").value = "";
@@ -597,7 +597,7 @@ el("select-workspace").addEventListener("click", () => {
 
 async function refreshPermissions() {
   const panel=el("runtime-permissions");
-  if (!active || !usesOpenCode || shownStatus !== "working") {
+  if (!active || !usesAgentRuntime || shownStatus !== "working") {
     panel.hidden=true;
     panel.replaceChildren();
     return;
@@ -610,7 +610,7 @@ async function refreshPermissions() {
   panel.replaceChildren(...requests.map(request => {
     const item=document.createElement("section");
     const title=document.createElement("p");
-    title.textContent=[request.action,...(Array.isArray(request.resources) ? request.resources : [])].filter(Boolean).join(" · ") || "OpenCode permission request";
+    title.textContent=[request.action,...(Array.isArray(request.resources) ? request.resources : [])].filter(Boolean).join(" · ") || "BUD Agent permission request";
     item.append(title);
     for (const [decision,label] of [["once","Allow once"],["reject","Reject"]]) {
       const button=document.createElement("button");
@@ -630,24 +630,24 @@ setInterval(() => {
   if (!document.hidden && !el("desk").hidden) listRuns().catch(() => {});
 }, 5000);
 
-el("fetch-opencode-skills").addEventListener("click", async () => {
+el("fetch-runtime-skills").addEventListener("click", async () => {
   const path=el("project").value;
-  const status=el("opencode-skill-status");
-  el("opencode-skills").replaceChildren();
+  const status=el("runtime-skill-status");
+  el("runtime-skills").replaceChildren();
   status.textContent="Loading skills…";
   try {
-    const {skills}=await api("opencode/skills?"+new URLSearchParams({project:path}));
+    const {skills}=await api("runtime/skills?"+new URLSearchParams({project:path}));
     if(path!==el("project").value)return;
-    el("opencode-skills").replaceChildren(...skills.map(skill=>new Option(skill.name,skill.id)));
+    el("runtime-skills").replaceChildren(...skills.map(skill=>new Option(skill.name,skill.id)));
     status.textContent=skills.length ? "Select skills to attach to this run." : "No skills found for this project.";
   } catch(error) { status.textContent=error.message; }
 });
-function clearOpenCodeSkills() {
-  el("opencode-skills").replaceChildren();
-  el("opencode-skill-status").textContent="";
+function clearRuntimeSkills() {
+  el("runtime-skills").replaceChildren();
+  el("runtime-skill-status").textContent="";
 }
-el("project").addEventListener("input",clearOpenCodeSkills);
-el("select-workspace").addEventListener("click",clearOpenCodeSkills);
+el("project").addEventListener("input",clearRuntimeSkills);
+el("select-workspace").addEventListener("click",clearRuntimeSkills);
 
 const tagInput = el("prompt");
 const tagPanel = el("prompt-tags");
@@ -667,7 +667,7 @@ function hidePromptTags() {
 function suggestPromptTags() {
   hidePromptTags();
   const project = active ? activeProject : el("project").value;
-  if (!setup?.opencode || !project || tagInput.selectionStart !== tagInput.selectionEnd) return;
+  if (!setup?.agent_runtime || !project || tagInput.selectionStart !== tagInput.selectionEnd) return;
   const end = tagInput.selectionEnd;
   const match = /(?:^|\s)([$@]"(?:[^"\\]|\\.)*|\$[\w.-]*|@[^\s"]*)$/u.exec(tagInput.value.slice(0, end));
   if (!match) return;
@@ -680,7 +680,7 @@ function suggestPromptTags() {
     try {
       if (quoted) prefix = JSON.parse(prefix + '"');
       const params = new URLSearchParams({project, prefix});
-      const data = await api("opencode/" + (skill ? "skills" : "files") + "?" + params);
+      const data = await api("runtime/" + (skill ? "skills" : "files") + "?" + params);
       if (version !== tagVersion) return;
       const query = prefix.toLowerCase();
       const options = skill

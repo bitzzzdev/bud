@@ -118,7 +118,12 @@ jobs:
           test -n "$version"
           printf '%s\n' "$version" > staging/bud-version
           name="bud-linux-$ARCH.tar.gz"
-          tar -C staging -czf "dist/$name" bud desk.example.toml compose.yaml bud-version
+          members=(bud desk.example.toml compose.yaml bud-version)
+          if [[ "$ARCH" == x86_64 || "$ARCH" == aarch64 ]]; then
+            touch staging/bud-agent-required
+            members+=(bud-agent-required)
+          fi
+          tar -C staging -czf "dist/$name" "${members[@]}"
           (cd dist && sha256sum "$name" > "$name.sha256")
       - uses: actions/upload-artifact@v4
         with:
@@ -154,7 +159,7 @@ jobs:
             sha256sum -c "bud-linux-$arch.tar.gz.sha256"
             test "$(tar -xOf "bud-linux-$arch.tar.gz" bud-version)" = "$version"
           done
-          for arch in x86_64 aarch64; do sha256sum -c "bud-opencode-linux-$arch.tar.gz.sha256"; done
+          for arch in x86_64 aarch64; do sha256sum -c "bud-agent-linux-$arch.tar.gz.sha256"; done
       - name: Publish assets
         env:
           GH_TOKEN: ${{ github.token }}

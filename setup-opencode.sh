@@ -18,7 +18,7 @@ case "$(uname -m)" in
 esac
 asset="opencode-linux-$platform.tar.gz"
 archive_url="https://github.com/anomalyco/opencode/releases/download/$version"
-destination=${BUD_OPENCODE_BIN:-"$HOME/.local/bin/opencode"}
+destination=${BUD_OPENCODE_BIN:-"$HOME/.local/bin/bud-opencode"}
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 download() {

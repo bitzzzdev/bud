@@ -6,6 +6,8 @@ let catalog = [];
 let active = null;
 let stream;
 let shownStatus;
+let usesOpenCode = false;
+let listingSequence = 0;
 let latestWork = "";
 let selection = 0;
 let draftTeam = [];
@@ -54,6 +56,8 @@ async function signedIn() {
   el("desk").hidden = false;
   setProviders(settings);
   el("project-field").hidden = !settings.projects;
+  el("opencode-skill-picker").hidden = !setup.opencode;
+  el("opencode-config").hidden = !setup.opencode;
   el("browse-workspace").hidden = !settings.projects;
   el("free").checked = el("provider").value === "kilo" && !settings.model;
   newRun(false);
@@ -182,14 +186,27 @@ function entry(label, content, style = "") {
 }
 
 async function listRuns() {
-  const {runs} = await api("runs");
+  const generation = ++listingSequence;
+  const {runs, max_main_agents:capacity} = await api("runs");
+  if (generation !== listingSequence || el("desk").hidden) return;
+  const jobs = runs.filter(run => ["working","planning","interrupting"].includes(run.status)).length;
+  el("run-capacity").textContent = capacity ? `${jobs} / ${capacity} running` : "";
   const buttons = runs.map((run) => {
     const button = document.createElement("button");
     button.className = "secondary run-item";
     const title = document.createElement("span");
     title.textContent = run.prompt;
-    button.append(title);
-    button.title = run.prompt;
+    const labels = document.createElement("div");
+    labels.className = "run-labels";
+    labels.append(title);
+    if (run.project) {
+      const project = document.createElement("span");
+      project.className = "run-project";
+      project.textContent = run.project;
+      labels.append(project);
+    }
+    button.append(labels);
+    button.title = [run.prompt, run.project].filter(Boolean).join("\n");
     button.setAttribute("aria-current", String(run.id === active));
     const status = document.createElement("small");
     status.textContent = run.status.replaceAll("_", " ");
@@ -223,6 +240,8 @@ function updateComposer() {
 
 function setStatus(run) {
   shownStatus = run.status;
+  usesOpenCode = Boolean(run.opencode);
+  refreshPermissions();
   interactive = run.interactive;
   el("run-working").hidden = !workStages[run.status];
   el("work-label").textContent = (run.status === "working" && latestWork) || workStages[run.status] || "";
@@ -231,9 +250,9 @@ function setStatus(run) {
   if (interactive) document.querySelector(".composer-controls").append(el("send"));
   updateComposer();
   el("context").textContent = [run.name, run.model, run.room, run.project, run.status.replaceAll("_", " ")].filter(Boolean).join(" · ");
-  const pending = run.status === "waiting_approval" && ["codex", "bud"].includes(run.approval?.worker);
+  const pending = run.status === "waiting_approval" && ["codex", "bud", "opencode"].includes(run.approval?.worker);
   el("approval").hidden = !pending;
-  const native = run.approval?.worker === "bud";
+  const native = ["bud", "opencode"].includes(run.approval?.worker);
   el("approval-question").textContent = native
     ? run.project ? "Allow BUD to edit this project and run isolated development checks?"
       : "Allow BUD to work in a fresh workspace and run isolated development checks?"
@@ -328,6 +347,7 @@ function newRun(clearUrl = true) {
   selection++;
   active = null;
   draftTeam = [];
+  clearOpenCodeSkills();
   renderDraftTeam();
   stream?.close();
   if (clearUrl) {
@@ -336,6 +356,8 @@ function newRun(clearUrl = true) {
     history.replaceState(null, "", url);
   }
   shownStatus = null;
+  usesOpenCode = false;
+  refreshPermissions();
   latestWork = "";
   el("prompt").value = "";
   el("desk").classList.add("new-chat");
@@ -384,7 +406,7 @@ el("composer").addEventListener("submit", async (event) => {
       return;
     }
     const {id} = await api("runs", {
-      provider: el("provider").value, model: el("model").value, project: el("project").value, room: el("run-room").value, artifact: el("artifact-url").value || el("artifact-sha").value ? {url:el("artifact-url").value, sha256:el("artifact-sha").value} : null, prompt: el("prompt").value, collaborators:draftTeam, effort:el("effort").value
+      provider: el("provider").value, model: el("model").value, project: el("project").value, room: el("run-room").value, artifact: el("artifact-url").value || el("artifact-sha").value ? {url:el("artifact-url").value, sha256:el("artifact-sha").value} : null, prompt: el("prompt").value, collaborators:draftTeam, effort:el("effort").value, opencode_skills:Array.from(el("opencode-skills").selectedOptions, option => option.value)
     });
     if (generation === selection) {
       el("prompt").value = "";
@@ -566,6 +588,60 @@ el("select-workspace").addEventListener("click", () => {
   if (currentFolder) el("project").value = currentFolder;
   el("workspace-picker").close();
 });
+
+async function refreshPermissions() {
+  const panel=el("runtime-permissions");
+  if (!active || !usesOpenCode || shownStatus !== "working") {
+    panel.hidden=true;
+    panel.replaceChildren();
+    return;
+  }
+  const id=active;
+  const response=await api("runs/"+id+"/permissions").catch(() => null);
+  if (!response || id!==active) return;
+  const requests=Array.isArray(response.data) ? response.data : [];
+  panel.hidden=!requests.length;
+  panel.replaceChildren(...requests.map(request => {
+    const item=document.createElement("section");
+    const title=document.createElement("p");
+    title.textContent=[request.action,...(Array.isArray(request.resources) ? request.resources : [])].filter(Boolean).join(" · ") || "OpenCode permission request";
+    item.append(title);
+    for (const [decision,label] of [["once","Allow once"],["reject","Reject"]]) {
+      const button=document.createElement("button");
+      button.type="button";
+      button.textContent=label;
+      button.addEventListener("click",async () => {
+        try { await api("runs/"+id+"/permissions",{permission:request.id,decision}); await refreshPermissions(); }
+        catch(error){ notice(error.message); }
+      });
+      item.append(button);
+    }
+    return item;
+  }));
+}
+setInterval(() => {
+  if (!document.hidden) refreshPermissions();
+  if (!document.hidden && !el("desk").hidden) listRuns().catch(() => {});
+}, 5000);
+
+el("fetch-opencode-skills").addEventListener("click", async () => {
+  const path=el("project").value;
+  const status=el("opencode-skill-status");
+  el("opencode-skills").replaceChildren();
+  status.textContent="Loading skills…";
+  try {
+    const {skills}=await api("opencode/skills?"+new URLSearchParams({project:path}));
+    if(path!==el("project").value)return;
+    el("opencode-skills").replaceChildren(...skills.map(skill=>new Option(skill.name,skill.id)));
+    status.textContent=skills.length ? "Select skills to attach to this run." : "No skills found for this project.";
+  } catch(error) { status.textContent=error.message; }
+});
+function clearOpenCodeSkills() {
+  el("opencode-skills").replaceChildren();
+  el("opencode-skill-status").textContent="";
+}
+el("project").addEventListener("input",clearOpenCodeSkills);
+el("select-workspace").addEventListener("click",clearOpenCodeSkills);
 
 signedIn().catch(error => {
   signedOut();

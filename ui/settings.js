@@ -98,3 +98,14 @@ el("custom-provider-form").addEventListener("submit", async event => {
   } catch (error) { settingStatus(error.message); }
   finally { event.submitter.disabled = false; }
 });
+
+el("opencode-config").addEventListener("submit",async event=>{
+  event.preventDefault();
+  event.submitter.disabled=true;
+  try {
+    await api("opencode/config",JSON.parse(el("opencode-config-patch").value));
+    el("opencode-config-patch").value="";
+    settingStatus("OpenCode configuration saved.");
+  } catch(error) { settingStatus(error.message); }
+  finally { event.submitter.disabled=false; }
+});

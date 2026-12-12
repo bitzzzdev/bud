@@ -137,3 +137,7 @@ CREATE TABLE IF NOT EXISTS custom_providers (
     name text NOT NULL,
     effort_format text NOT NULL DEFAULT ''
 );
+
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS opencode_session text;
+
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS opencode_skills text[] NOT NULL DEFAULT '{}';

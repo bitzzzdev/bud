@@ -3,7 +3,13 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{process::Stdio, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
@@ -14,6 +20,7 @@ use tokio::{
 #[serde(rename_all = "snake_case")]
 enum Adapter {
     Bud,
+    Opencode,
     Codex,
     Openai,
 }
@@ -49,6 +56,7 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
             UPDATE runs SET status=CASE
                 WHEN status IN ('working','interrupting') AND task->>'worker'='bud' THEN
                     CASE WHEN EXISTS(SELECT 1 FROM native_checkpoints WHERE run_id=runs.id AND pending) THEN 'paused' ELSE 'delegated' END
+                WHEN status IN ('working','interrupting') AND task->>'worker'='opencode' THEN 'delegated'
                 WHEN status='planning' THEN 'queued'
                 ELSE 'interrupted' END
             WHERE status IN ('planning','working','interrupting') RETURNING id,status
@@ -72,66 +80,139 @@ pub async fn serve(app: Arc<App>) -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("Collaborator worker stopped: {error}");
         }
     });
-    println!("Commander worker started");
+    println!(
+        "Commander worker started ({} concurrent main agents)",
+        app.config.max_main_agents
+    );
+    let mut active = HashMap::<String, Option<PathBuf>>::new();
+    let mut agents = tokio::task::JoinSet::new();
     loop {
-        let row=app.db.query_opt(
-            "WITH next AS (
-                SELECT id FROM runs WHERE status IN ('queued','delegated') ORDER BY created_at
-                FOR UPDATE SKIP LOCKED LIMIT 1
-             ), claimed AS (
+        while let Some(completed) = agents.try_join_next() {
+            active.remove(&completed??);
+        }
+        if agents.len() < app.config.max_main_agents
+            && let Some((row, project)) = claim(&app, &active).await?
+        {
+            let id: String = row.get(0);
+            active.insert(id.clone(), project);
+            let app = app.clone();
+            agents.spawn(async move {
+                handle_run(&app, row).await?;
+                Ok::<_, tokio_postgres::Error>(id)
+            });
+            continue;
+        }
+        tokio::select! {
+            Some(completed) = agents.join_next() => { active.remove(&completed??); }
+            () = sleep(Duration::from_millis(450)) => {}
+        }
+    }
+}
+
+fn overlaps(first: &Path, second: &Path) -> bool {
+    first.starts_with(second) || second.starts_with(first)
+}
+
+async fn claim(
+    app: &App,
+    active: &HashMap<String, Option<PathBuf>>,
+) -> db::Result<Option<(tokio_postgres::Row, Option<PathBuf>)>> {
+    let candidates = app.db.query(
+        "SELECT id, project FROM runs WHERE status IN ('queued','delegated') ORDER BY created_at,id", &[],
+    ).await?;
+    for candidate in candidates {
+        let id: String = candidate.get(0);
+        if active.contains_key(&id) {
+            continue;
+        }
+        let selection: String = candidate.get(1);
+        let project = app.config.approved_project(&selection).ok().flatten();
+        if let Some(path) = &project
+            && active
+                .values()
+                .flatten()
+                .any(|occupied| overlaps(path, occupied))
+        {
+            continue;
+        }
+        let row = app.db.query_opt(
+            "WITH claimed AS (
                 UPDATE runs SET status=CASE WHEN status='queued' THEN 'planning' ELSE 'working' END
-                WHERE id=(SELECT id FROM next) RETURNING id,status,provider,model,prompt,task,project,artifact,room
+                WHERE id=$1 AND status IN ('queued','delegated')
+                RETURNING id,status,provider,model,prompt,task,project,artifact,room
              ), logged AS (
                 INSERT INTO events (run_id,kind,body) SELECT id,status,
                     CASE WHEN status='planning' THEN 'Commander is planning the run' ELSE 'Worker started' END FROM claimed
              )
-             SELECT id,status,provider,model,prompt,task,project,artifact,room FROM claimed", &[]
+             SELECT id,status,provider,model,prompt,task,project,artifact,room FROM claimed", &[&id]
         ).await?;
-        let Some(row) = row else {
-            sleep(Duration::from_millis(700)).await;
-            continue;
-        };
-        let run = Run {
-            id: row.get(0),
-            provider: row.get(2),
-            model: row.get(3),
-            prompt: row.get(4),
-            project: row.get(6),
-            room: row.get(8),
-            artifact: row
-                .get::<_, Option<Value>>(7)
-                .and_then(|value| serde_json::from_value(value).ok()),
-        };
-        let status: String = row.get(1);
-        let task: Option<Value> = row.get(5);
-        let operation = async {
-            if status == "planning" {
-                plan(&app, &run).await
-            } else {
-                delegate(&app, &run, task).await
-            }
-        };
-        let result = tokio::select! {
-            output=operation=>Some(output),
-            outcome=monitor(&app,&run.id,&status)=>{outcome?;None},
-        };
-        db::transition(
-            &app.db,
-            &run.id,
-            "interrupting",
-            "delegated",
-            "resumed",
-            "BUD is continuing with your follow-up.",
-            None,
-        )
-        .await?;
-        if let Some(Err(message)) = result {
-            db::transition(
-                &app.db, &run.id, &status, "failed", "failed", &message, None,
-            )
-            .await?;
+        if let Some(row) = row {
+            return Ok(Some((row, project)));
         }
     }
+    Ok(None)
+}
+
+async fn handle_run(app: &App, row: tokio_postgres::Row) -> db::Result<()> {
+    let run = Run {
+        id: row.get(0),
+        provider: row.get(2),
+        model: row.get(3),
+        prompt: row.get(4),
+        project: row.get(6),
+        room: row.get(8),
+        artifact: row
+            .get::<_, Option<Value>>(7)
+            .and_then(|value| serde_json::from_value(value).ok()),
+    };
+    let status: String = row.get(1);
+    let task: Option<Value> = row.get(5);
+    let is_opencode = task
+        .as_ref()
+        .is_some_and(|task| task["worker"] == "opencode");
+    let operation = async {
+        if status == "planning" {
+            plan(app, &run).await
+        } else {
+            delegate(app, &run, task).await
+        }
+    };
+    let result = tokio::select! {
+        output=operation=>Some(output),
+        outcome=monitor(app,&run.id,&status)=>{outcome?;None},
+    };
+    if is_opencode && !matches!(&result, Some(Ok(()))) {
+        // Retain the project reservation until the runtime confirms it has stopped.
+        loop {
+            match crate::opencode::stop(app, &run.id).await {
+                Ok(()) => break,
+                Err(error) => {
+                    eprintln!(
+                        "OpenCode interruption not confirmed for {}: {error}",
+                        run.id
+                    );
+                    sleep(Duration::from_secs(3)).await;
+                }
+            }
+        }
+    }
+    db::transition(
+        &app.db,
+        &run.id,
+        "interrupting",
+        "delegated",
+        "resumed",
+        "BUD is continuing with your follow-up.",
+        None,
+    )
+    .await?;
+    if let Some(Err(message)) = result {
+        db::transition(
+            &app.db, &run.id, &status, "failed", "failed", &message, None,
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 async fn monitor(app: &App, id: &str, expected: &str) -> db::Result<()> {
@@ -155,10 +236,16 @@ fn bounded(value: &str, limit: usize) -> String {
 
 async fn plan(app: &App, run: &Run) -> Result<(), String> {
     let id = &run.id;
-    if app.config.native.is_some() {
+    let use_opencode =
+        run.artifact.is_none() && crate::opencode::project(app, &run.project)?.is_some();
+    if app.config.native.is_some() || use_opencode {
         let project = app.config.approved_project(&run.project)?;
         let task = Task {
-            worker: Adapter::Bud,
+            worker: if use_opencode {
+                Adapter::Opencode
+            } else {
+                Adapter::Bud
+            },
             instruction: run.prompt.clone(),
         };
         if project.is_some()
@@ -243,6 +330,27 @@ async fn plan(app: &App, run: &Run) -> Result<(), String> {
 async fn delegate(app: &App, run: &Run, task: Option<Value>) -> Result<(), String> {
     let task: Task = serde_json::from_value(task.ok_or("Delegation has no persisted task")?)
         .map_err(|_| "Stored task is invalid")?;
+    if matches!(task.worker, Adapter::Opencode) {
+        let result = crate::opencode::run(
+            app,
+            &run.id,
+            &run.project,
+            &run.provider,
+            &run.model,
+            &task.instruction,
+        )
+        .await?;
+        return change(
+            app,
+            &run.id,
+            "working",
+            "completed",
+            "answer",
+            &result,
+            None,
+        )
+        .await;
+    }
     if matches!(task.worker, Adapter::Bud) {
         if let Some(artifact) = &run.artifact {
             let workspace = app.config.workspace_root.join(&run.id);
@@ -277,7 +385,7 @@ async fn delegate(app: &App, run: &Run, task: Option<Value>) -> Result<(), Strin
         return change(app, &run.id, "working", status, kind, &answer, None).await;
     }
     let result = match task.worker {
-        Adapter::Bud => unreachable!(),
+        Adapter::Bud | Adapter::Opencode => unreachable!(),
         Adapter::Codex => {
             let config = app
                 .config

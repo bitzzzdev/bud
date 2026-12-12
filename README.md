@@ -8,11 +8,17 @@ The API queues each run and returns its ID. With the native worker enabled, BUD 
 
 The dashboard shows BUD’s visible progress, tool calls, and captured check output as events saved on the VPS. **Interrupt & send** adds your message to the current run. BUD switches to the follow-up after any in-flight tool reaches a saved checkpoint. You can also follow up after the result. Runs remain available on other signed-in devices. The dashboard streams visible model text as it arrives. Independent project reads run in parallel. BUD keeps file edits in order and can start multiple registered checks. It can inspect live output, send input, or signal checks it starts.
 
+Start a new chat for each VPS project. By default, BUD can run four chats at once. Runs in the same project or in nested project directories wait for each other. Switch between active runs in **Project runs** to follow, interrupt, or stop each one independently. Set `max_main_agents` in `desk.toml` to change the limit, then restart the worker.
+
 Use the sub-agent icon in the composer to assign a parallel reviewer or collaborator. Add as many assignments as needed. They run in groups of up to eight, share work and replies with BUD, and can propose changes while BUD applies and verifies edits in the approved project.
 
 Use **Browse VPS** in **Project & attachments** to find a workspace. The model picker offers reasoning controls for supported provider formats. Configure OpenRouter, NVIDIA NIM, or additional OpenAI-compatible providers in **Settings**.
 
 In **Settings → Project access**, an owner can enable automatic approval for new runs with a selected project. BUD still limits file access to that project and uses the existing registered development checks. Fresh workspaces and attached release binaries continue to ask for approval.
+
+## OpenCode runtime preview
+
+BUD can optionally route approved projects to a pinned OpenCode v2.5.1 server. The existing runtime remains available while this integration is verified. See the [repository audit, feature-parity matrix, and installation and rollback instructions](docs/opencode-migration.md).
 
 ## Local setup
 

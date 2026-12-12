@@ -37,7 +37,7 @@
       </details>
     </section>
     <section aria-label="Recent runs">
-      <div class="section-header"><h2>Recent runs</h2><button id="refresh" class="secondary" aria-label="Refresh runs" title="Refresh runs">↻</button></div>
+      <div class="section-header"><div><h2>Project runs</h2><small id="run-capacity"></small></div><button id="refresh" class="secondary" aria-label="Refresh runs" title="Refresh runs">↻</button></div>
       <div id="runs"></div>
     </section>
     <nav class="sidebar-tools" aria-label="Workspace tools">
@@ -65,6 +65,7 @@
     </header>
     <div id="welcome" hidden><h2>How can I help you today?</h2></div>
     <div id="thread" role="log" aria-label="Run activity"></div>
+    <div id="runtime-permissions" hidden></div>
     <div id="approval" hidden>
       <p id="approval-question">Approve this coding task?</p>
       <pre id="approval-task"></pre>
@@ -85,6 +86,12 @@
                 <label id="project-field" hidden>VPS project path<input id="project" maxlength="512" placeholder="/home/dev/my-app"></label>
                 <button id="browse-workspace" class="secondary" type="button">Browse VPS</button>
               </div>
+              <details id="opencode-skill-picker" hidden>
+                <summary>Tag OpenCode skills</summary>
+                <button type="button" id="fetch-opencode-skills" class="secondary">Load project skills</button>
+                <label>Skills<select id="opencode-skills" multiple size="5"></select></label>
+                <p id="opencode-skill-status" role="status"></p>
+              </details>
               <details id="artifact-fields">
                 <summary>Attach a GitHub Release binary</summary>
                 <label>Release download URL<input id="artifact-url" type="url"></label>
@@ -154,6 +161,12 @@
     <label>New API key<input id="settings-key" type="password" autocomplete="new-password"></label>
     <label class="inline"><input id="settings-clear-key" type="checkbox"> Remove saved key</label>
     <button>Save provider</button>
+  </form>
+  <form id="opencode-config" hidden>
+    <h3>OpenCode runtime</h3>
+    <label>Global settings patch<textarea id="opencode-config-patch" rows="5" required placeholder='{"agents":{"build":{"model":"provider/model"}}}'></textarea></label>
+    <p>Supports the shell, agent model defaults, and the MCP apps and environment secrets flags.</p>
+    <button>Save OpenCode settings</button>
   </form>
   <form id="custom-provider-form">
     <h3>Add a provider</h3>

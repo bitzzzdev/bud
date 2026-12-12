@@ -209,7 +209,11 @@ base="{model_url}"
                 raise AssertionError(state)
             return state["status"] == "completed"
 
-        pending = wait(lambda: call(client, bud_url, run + "/permissions")["data"])
+        def pending_read():
+            completed()
+            return call(client, bud_url, run + "/permissions")["data"]
+
+        pending = wait(pending_read)
         assert pending[0]["action"] == "read", pending
         call(client, bud_url, run + "/permissions", {"permission": pending[0]["id"], "decision": "once"})
         wait(completed)

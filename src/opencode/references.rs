@@ -117,13 +117,16 @@ pub async fn files(app: &App, text: &str) -> Result<Vec<Value>, String> {
             return Err("Attach up to 32 files per prompt".into());
         }
     }
-    paths
-        .into_iter()
-        .map(|path| {
-            let uri = reqwest::Url::from_file_path(&path).map_err(|_| "Invalid file attachment")?;
-            Ok(json!({"uri":uri.as_str(),"name":path.file_name()}))
-        })
-        .collect()
+    paths.iter().map(PathBuf::as_path).map(attachment).collect()
+}
+
+fn attachment(path: &Path) -> Result<Value, String> {
+    let uri = reqwest::Url::from_file_path(path).map_err(|_| "Invalid file attachment")?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("Invalid file name")?;
+    Ok(json!({"uri":uri.as_str(),"name":name}))
 }
 
 pub async fn skill_ids(app: &App, project: &str, text: &str) -> Result<Vec<String>, String> {
@@ -161,7 +164,8 @@ pub async fn skill_ids(app: &App, project: &str, text: &str) -> Result<Vec<Strin
 
 #[cfg(test)]
 mod tests {
-    use super::quoted_tags;
+    use super::{attachment, quoted_tags};
+    use std::path::Path;
 
     #[test]
     fn recognizes_only_standalone_quoted_file_tags() {
@@ -170,5 +174,12 @@ mod tests {
             quoted_tags(text, "@\"").collect::<Vec<_>>(),
             ["/srv/project one/README.md", "/srv/project-two/a\"b.md"]
         );
+    }
+
+    #[test]
+    fn sends_a_string_name_and_encoded_uri() {
+        let file = attachment(Path::new("/srv/sibling/notes #1.txt")).unwrap();
+        assert_eq!(file["name"], "notes #1.txt");
+        assert_eq!(file["uri"], "file:///srv/sibling/notes%20%231.txt");
     }
 }

@@ -275,11 +275,26 @@ PYPG
         ;;
     *) die 'Invalid BUD_POSTGRES_MODE in runtime.env.' ;;
 esac
-for service in web worker server; do
-    if tmux -L "$socket" has-session -t "=$service" 2>/dev/null; then
-        tmux -L "$socket" kill-session -t "=$service"
-    fi
-done
+stop_service() {
+    local service=$1 pid
+    if ! tmux -L "$socket" has-session -t "=$service" 2>/dev/null; then return; fi
+    pid=$(tmux -L "$socket" display-message -p -t "=$service:" '#{pane_pid}') ||
+        die "Could not identify the BUD $service process."
+    [[ $pid =~ ^[0-9]+$ ]] || die "Invalid BUD $service process ID."
+    kill -TERM "$pid" 2>/dev/null || true
+    for _ in {1..120}; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            if tmux -L "$socket" has-session -t "=$service" 2>/dev/null; then
+                tmux -L "$socket" kill-session -t "=$service"
+            fi
+            return
+        fi
+        sleep .25
+    done
+    die "BUD $service did not shut down. Check $root/$service.log before retrying."
+}
+
+for service in web worker server; do stop_service "$service"; done
 if [[ $has_runtime == true && -f managed-agent.env ]]; then
     [[ -x ./bud-agent ]] || die 'The managed BUD Agent binary is missing.'
     . ./managed-agent.env
@@ -287,9 +302,7 @@ if [[ $has_runtime == true && -f managed-agent.env ]]; then
     if [[ ! -f agent/config.json ]]; then
         printf '%s\n' '{"update":"disable","permissions":[{"action":"bash","resource":"*","effect":"ask"},{"action":"edit","resource":"*","effect":"ask"},{"action":"external_directory","resource":"*","effect":"ask"}]}' > agent/config.json
     fi
-    if tmux -L "$socket" has-session -t =agent 2>/dev/null; then
-        tmux -L "$socket" kill-session -t =agent
-    fi
+    stop_service agent
     : > agent.log
     tmux -L "$socket" new-session -d -s agent -c "$root" bash -c '
         exec >> agent.log 2>&1

@@ -32,7 +32,9 @@ class Provider(BaseHTTPRequestHandler):
         messages = request["messages"]
         if "Check the attached fixture" in json.dumps(messages):
             assert GUIDANCE in json.dumps(messages), "Workspace root AGENTS.md was not loaded"
-        if any(message["role"] == "tool" for message in messages):
+        if "Exercise the configured model fallback." in json.dumps(messages):
+            frames = [({"role": "assistant", "content": "Completed using the default fixture model."}, None), ({}, "stop")]
+        elif any(message["role"] == "tool" for message in messages):
             assert SENTINEL in json.dumps(messages), messages
             frames = [({"role": "assistant", "content": ANSWER}, None), ({}, "stop")]
         else:
@@ -258,22 +260,31 @@ base="{model_url}"
         print("Separate projects ran concurrently; a nested project waited for cancellation.")
         bad_model = call(client, bud_url, "/api/runs", {
             "provider": "fixture", "model": "missing-fixture-model",
-            "prompt": "Exercise a failure before any assistant message.", "project": str(project),
+            "prompt": "Exercise the configured model fallback.", "project": str(project),
         })
-        failed = f"/api/runs/{bad_model['id']}"
-        wait(lambda: call(client, bud_url, failed)["status"] == "waiting_approval")
-        call(client, bud_url, failed + "/decision", {"decision": "approve"})
-        wait(lambda: call(client, bud_url, failed)["status"] == "failed")
-        with client.open(bud_url + failed + "/events", timeout=5) as stream:
+        fallback_run = f"/api/runs/{bad_model['id']}"
+        wait(lambda: call(client, bud_url, fallback_run)["status"] == "waiting_approval")
+        call(client, bud_url, fallback_run + "/decision", {"decision": "approve"})
+
+        def fallback_completed():
+            status = call(client, bud_url, fallback_run)["status"]
+            assert status != "failed", "The default model fallback failed"
+            return status == "completed"
+
+        wait(fallback_completed)
+        fallback_events = []
+        with client.open(bud_url + fallback_run + "/events", timeout=5) as stream:
             for line in stream:
                 if line.startswith(b"data:"):
                     event = json.loads(line[5:])
-                    if event["kind"] == "failed":
-                        assert "unavailable in BUD Agent" in event["body"], event
+                    fallback_events.append(event["body"])
+                    if event["kind"] == "answer":
+                        assert "Completed using the default fixture model." in event["body"], event
                         break
             else:
-                raise AssertionError("No failure diagnostic reached the dashboard")
-        print("The dashboard received a model-availability error from an idle-only failed turn.")
+                raise AssertionError("The fallback reply did not reach the dashboard")
+        assert sum("Retrying with BUD Agent" in event for event in fallback_events) == 1, fallback_events
+        print("A missing model fell back to the configured runtime default within the same BUD run.")
         sample = subprocess.check_output(["ps", "-o", "rss=", "-p", f"{bud.pid},{runtime.pid}"], text=True)
         print("Combined BUD and BUD Agent fixture RSS in KiB:", sum(map(int, sample.split())))
 

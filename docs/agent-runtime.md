@@ -53,7 +53,7 @@ Loopback and HTTP authentication are transport controls. Workspace permissions a
 Run the single installer on Linux. It selects the release for the machine and verifies the SHA-256 checksums before installing the binaries.
 
 ```bash
-BUD_VERSION=v0.4.7-rc.11 bash setup-vps.sh
+BUD_VERSION=v0.4.7-rc.12 bash setup-vps.sh
 ```
 
 On x86_64 and ARM64, a new installation starts the private BUD Agent and dashboard, and sets the approved project root to `$BUD_HOME/projects`. Set `BUD_HOME` to choose an installation directory. Older releases and the other supported Linux architectures start the BUD worker available in those releases.
@@ -95,3 +95,5 @@ Type `@` to browse files in the current project. Choose **Browse approved root**
 The installer-managed agent uses the workspace you select in the dashboard, including folders outside the default project directory. File tags can browse the selected workspace and the configured shared project root. Externally managed agents can opt in to this behavior with `allow_selected_projects = true` under `[agent_runtime]` when their service account can access those workspaces. Project instructions come from the selected folder’s `AGENTS.md`.
 
 If Run activity says the provider, model, or reasoning effort is unavailable, confirm that the selected provider and exact model ID are configured in `$BUD_HOME/agent/config.json` for an installer-managed runtime. Try the default reasoning effort if the provider does not offer the selected variant. BUD reports provider authentication, rate limits, and timeouts separately.
+
+If the selected model cannot be routed before the agent starts work, BUD retries once within the same run using the runtime’s configured `model` and reasoning variant. The dashboard records the switch. Set `model` in the runtime config to enable this fallback.

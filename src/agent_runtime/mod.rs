@@ -199,15 +199,6 @@ pub async fn run(
         .unwrap_or((0, prompt.to_owned()));
     let durable_id = format!("msg_{}_{sequence}", id.replace('-', ""));
     let path = format!("/api/session/{session}");
-    let still_working: bool = app
-        .db
-        .query_one("SELECT status='working' FROM runs WHERE id=$1", &[&id])
-        .await
-        .map_err(|_| "Could not read run state")?
-        .get(0);
-    if !still_working {
-        return Err("Run is no longer active".into());
-    }
     let mut skills: Vec<String> = app
         .db
         .query_one("SELECT agent_runtime_skills FROM runs WHERE id=$1", &[&id])
@@ -226,15 +217,61 @@ pub async fn run(
     skills.dedup();
     let skills: Vec<_> = skills.into_iter().map(|id| json!({"id":id})).collect();
     let files = references::files(app, &directory, &text).await?;
+    let mut payload = json!({"id":durable_id,"text":text,"skills":skills,"files":files});
+    let turn = submit_turn(app, id, &path, &durable_id, payload.clone()).await?;
+    if !can_use_default(&turn) {
+        return final_reply(&turn);
+    }
+    let Some(default) = configured_default(app, &directory).await? else {
+        return Err("The selected model is unavailable and BUD Agent has no default model configured. Set its model setting and try again.".into());
+    };
+    request(
+        app,
+        reqwest::Method::POST,
+        &format!("{path}/model"),
+        Some(json!({"model": default})),
+    )
+    .await?;
+    crate::db::event(
+        &app.db,
+        id,
+        "phase",
+        "The selected model or effort is unavailable. Retrying with BUD Agent’s configured default.",
+    )
+    .await
+    .map_err(|_| "Could not record the default model fallback")?;
+    // Both prompt IDs are durable across worker restarts, including the retry.
+    let retry_id = format!("{durable_id}_default");
+    payload["id"] = json!(retry_id);
+    final_reply(&submit_turn(app, id, &path, &retry_id, payload).await?)
+}
+
+async fn submit_turn(
+    app: &App,
+    id: &str,
+    path: &str,
+    prompt_id: &str,
+    payload: Value,
+) -> Result<Vec<Value>, String> {
+    let still_working: bool = app
+        .db
+        .query_one("SELECT status='working' FROM runs WHERE id=$1", &[&id])
+        .await
+        .map_err(|_| "Could not read run state")?
+        .get(0);
+    if !still_working {
+        return Err("Run is no longer active".into());
+    }
     request(
         app,
         reqwest::Method::POST,
         &format!("{path}/prompt"),
-        Some(json!({"id":durable_id,"text":text,"skills":skills,"files":files})),
+        Some(payload),
     )
     .await?;
     let _ = crate::db::event(&app.db, id, "phase", "BUD Agent is running the session.").await;
     let _ = crate::db::event(&app.db, id, "response_start", "").await;
+    let session = path.trim_start_matches("/api/session/");
     let wait_path = format!("/api/experimental/session/{session}/wait");
     let wait = request(app, reqwest::Method::POST, &wait_path, None);
     tokio::pin!(wait);
@@ -244,17 +281,81 @@ pub async fn run(
         tokio::select! {
             result = &mut wait => { result?; break; }
             _ = tick.tick() => {
-                let rows = messages(app, &path).await?;
-                if let Some(turn) = current_turn(&rows, &durable_id) {
+                let rows = messages(app, path).await?;
+                if let Some(turn) = current_turn(&rows, prompt_id) {
                     projection.record(app, id, turn).await?;
                 }
             }
         }
     }
-    let rows = messages(app, &path).await?;
-    let turn = current_turn(&rows, &durable_id).ok_or("BUD Agent has not delivered this prompt")?;
+    let rows = messages(app, path).await?;
+    let turn = current_turn(&rows, prompt_id).ok_or("BUD Agent has not delivered this prompt")?;
     projection.record(app, id, turn).await?;
-    final_reply(turn)
+    Ok(turn.to_vec())
+}
+
+fn can_use_default(turn: &[Value]) -> bool {
+    turn.iter()
+        .find(|message| message["type"] == "idle")
+        .is_some_and(|idle| {
+            idle["outcome"] == "failed"
+                && matches!(
+                    idle["error"]["type"].as_str(),
+                    Some("provider.no-route" | "provider.unknown")
+                )
+        })
+        && !turn
+            .iter()
+            .filter(|message| message["type"] == "assistant")
+            .filter_map(|message| message["content"].as_array())
+            .flatten()
+            .any(|part| part["type"] == "tool" || part["type"] == "text")
+}
+
+async fn configured_default(
+    app: &App,
+    directory: &std::path::Path,
+) -> Result<Option<Value>, String> {
+    let query = reqwest::Url::parse_with_params(
+        "http://127.0.0.1/api/config",
+        [("location[directory]", directory.to_string_lossy())],
+    )
+    .map_err(|_| "Invalid workspace directory")?;
+    let endpoint = format!("/api/config?{}", query.query().unwrap_or_default());
+    let documents = read(request(app, reqwest::Method::GET, &endpoint, None).await?).await?;
+    let documents = documents
+        .as_array()
+        .ok_or("BUD Agent did not return its configuration")?;
+    Ok(documents.iter().rev().find_map(|document| {
+        if document["type"] != "document" {
+            return None;
+        }
+        default_model_ref(&document["info"]["model"])
+    }))
+}
+
+fn default_model_ref(setting: &Value) -> Option<Value> {
+    let (provider, model, variant) = if let Some(value) = setting.as_str() {
+        let (provider, model) = value.split_once('/')?;
+        let (model, variant) = model
+            .split_once('#')
+            .map_or((model, None), |(id, effort)| (id, Some(effort)));
+        (provider, model, variant)
+    } else {
+        (
+            setting["providerID"].as_str()?,
+            setting["model"].as_str()?,
+            setting["variant"].as_str(),
+        )
+    };
+    if provider.is_empty() || model.is_empty() {
+        return None;
+    }
+    let mut model = json!({"providerID": provider, "id": model});
+    if let Some(variant) = variant.filter(|variant| !variant.is_empty()) {
+        model["variant"] = json!(variant);
+    }
+    Some(model)
 }
 
 fn final_reply(turn: &[Value]) -> Result<String, String> {
@@ -355,8 +456,29 @@ fn provider_failure(error: &Value) -> &'static str {
 
 #[cfg(test)]
 mod reply_tests {
-    use super::final_reply;
+    use super::{can_use_default, default_model_ref, final_reply};
     use serde_json::json;
+
+    #[test]
+    fn default_retry_requires_a_route_error_before_visible_work() {
+        let idle = json!({"type":"idle","outcome":"failed","error":{"type":"provider.no-route"}});
+        assert!(can_use_default(std::slice::from_ref(&idle)));
+        assert!(!can_use_default(&[
+            idle,
+            json!({"type":"assistant","content":[{"type":"tool"}]})
+        ]));
+        assert!(!can_use_default(&[
+            json!({"type":"idle","outcome":"failed","error":{"type":"provider.auth"}})
+        ]));
+        assert_eq!(
+            default_model_ref(&json!("router/org/model#low")),
+            Some(json!({"providerID":"router","id":"org/model","variant":"low"}))
+        );
+        assert_eq!(
+            default_model_ref(&json!({"providerID":"router","model":"org/model"})),
+            Some(json!({"providerID":"router","id":"org/model"}))
+        );
+    }
 
     #[test]
     fn idle_failure_takes_precedence_over_partial_text() {

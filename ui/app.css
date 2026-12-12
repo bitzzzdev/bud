@@ -218,3 +218,8 @@ button,input:not([type=checkbox],[type=radio]),textarea,select,.terminal-panel{b
 #prompt-tags { position: relative; z-index: 4; max-height: 12rem; overflow: auto; padding: .35rem; background: #191919; }
 #prompt-tags button { display: block; width: 100%; text-align: left; }
 #prompt-tags button[aria-selected="true"] { outline: 2px solid currentColor; outline-offset: -2px; }
+
+.session-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:4px; }
+.session-row .run-item { min-width:0; }
+.session-menu { flex:none; }
+.session-controls { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; }

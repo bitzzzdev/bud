@@ -112,13 +112,15 @@ jobs:
         run: |
           mkdir staging dist
           install -m 755 "target/$RUST_TARGET/release/bud" staging/bud
-          cp desk.example.toml staging/
+          cp desk.example.toml LICENSE CONTRIBUTIONS.md staging/
+          mkdir staging/third-party
+          cp ui/vendor/*.LICENSE staging/third-party/
           cp deploy/compose.yaml staging/compose.yaml
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           test -n "$version"
           printf '%s\n' "$version" > staging/bud-version
           name="bud-linux-$ARCH.tar.gz"
-          members=(bud desk.example.toml compose.yaml bud-version)
+          members=(bud desk.example.toml compose.yaml bud-version LICENSE CONTRIBUTIONS.md third-party)
           if [[ "$ARCH" == x86_64 || "$ARCH" == aarch64 ]]; then
             touch staging/bud-agent-required
             members+=(bud-agent-required)

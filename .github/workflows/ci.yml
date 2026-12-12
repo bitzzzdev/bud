@@ -84,7 +84,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/runtime-release"
           name="bud-agent-linux-$ARCH.tar.gz"
-          tar -czf "$RUNNER_TEMP/runtime-release/$name" -C "$RUNNER_TEMP" bud-agent -C "$GITHUB_WORKSPACE/vendor/bud-agent" LICENSE
+          cp LICENSE "$RUNNER_TEMP/BUD-LICENSE"
+          tar -czf "$RUNNER_TEMP/runtime-release/$name" -C "$RUNNER_TEMP" bud-agent BUD-LICENSE \
+            -C "$GITHUB_WORKSPACE" CONTRIBUTIONS.md -C "$GITHUB_WORKSPACE/vendor/bud-agent" LICENSE
           cd "$RUNNER_TEMP/runtime-release"
           sha256sum "$name" > "$name.sha256"
       - name: Verify single-script VPS install and restart

@@ -80,6 +80,13 @@ install_release() {
     for member in bud desk.example.toml compose.yaml; do
         tar -xOzf "$scratch/$archive" "$member" > "$scratch/release/$member" || die "Missing release member: $member"
     done
+    for member in LICENSE CONTRIBUTIONS.md third-party/xterm.LICENSE third-party/xterm-fit.LICENSE; do
+        if tar -tzf "$scratch/$archive" "$member" >/dev/null 2>&1; then
+            mkdir -p "$(dirname "$scratch/release/$member")"
+            tar -xOzf "$scratch/$archive" "$member" > "$scratch/release/$member" ||
+                die "Could not extract release notice: $member"
+        fi
+    done
     release_version=$(tar -xOzf "$scratch/$archive" bud-version 2>/dev/null) || release_version=
     if [[ $version == latest ]]; then
         local lowest
@@ -115,6 +122,11 @@ build_source() {
     install -m 700 "$scratch/target/release/bud" "$scratch/built/bud"
     install -m 600 "$source/desk.example.toml" "$scratch/built/desk.example.toml"
     install -m 600 "$source/deploy/compose.yaml" "$scratch/built/compose.yaml"
+    for notice in LICENSE CONTRIBUTIONS.md; do
+        if [[ -f "$source/$notice" ]]; then
+            install -m 600 "$source/$notice" "$scratch/built/$notice"
+        fi
+    done
     payload="$scratch/built"
     source_checkout=$source
 }
@@ -143,6 +155,8 @@ case "$arch" in
             if download_asset "$agent_archive"; then
                 verify_archive "$agent_archive"
                 tar -xOzf "$scratch/$agent_archive" bud-agent > "$scratch/bud-agent" || die 'BUD Agent is missing from the release archive.'
+                tar -xOzf "$scratch/$agent_archive" LICENSE > "$scratch/BUD-AGENT-LICENSE" ||
+                    die 'BUD Agent is missing its upstream license notice.'
                 chmod 700 "$scratch/bud-agent"
                 "$scratch/bud-agent" --help | grep -F 'BUD runtime command line interface' >/dev/null || die 'Invalid BUD Agent executable.'
                 agent_payload="$scratch/bud-agent"
@@ -239,6 +253,14 @@ chmod 600 "$root/runtime.env" "$root/desk.toml"
 install -m 700 "$payload/bud" "$root/bud.new"
 mv -- "$root/bud.new" "$root/bud"
 install -m 600 "$payload/compose.yaml" "$root/compose.yaml"
+for notice in LICENSE CONTRIBUTIONS.md third-party/xterm.LICENSE third-party/xterm-fit.LICENSE; do
+    if [[ -f "$payload/$notice" ]]; then
+        install -D -m 600 "$payload/$notice" "$root/$notice"
+    fi
+done
+if [[ -f "$scratch/BUD-AGENT-LICENSE" ]]; then
+    install -m 600 "$scratch/BUD-AGENT-LICENSE" "$root/BUD-AGENT-LICENSE"
+fi
 cd -- "$root"
 socket="bud-$(printf %s "$root" | sha256sum | cut -c1-12)"
 mode=$(sed -n 's/^BUD_POSTGRES_MODE=//p' runtime.env)

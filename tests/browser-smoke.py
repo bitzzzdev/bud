@@ -10,7 +10,8 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
+from urllib.parse import urlencode
 from urllib.error import URLError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,6 +87,14 @@ def start(env, *args):
     return subprocess.Popen(args, env=env)
 
 
+def request_connection():
+    values = {"host": "localhost", "user": "fixture", "port": "22", "key": "", "action": "connect"}
+    request = Request("http://127.0.0.1:3211/", data=urlencode(values).encode(),
+                      headers={"Origin": "http://127.0.0.1:3211"})
+    with urlopen(request, timeout=5) as response:
+        assert response.status == 200
+
+
 def wait_http(url):
     for _ in range(100):
         try:
@@ -129,6 +138,8 @@ bubblewrap="/usr/bin/bwrap"
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import time, urllib.request
 from pathlib import Path
+with Path(__file__).with_name("ssh-launches").open("a") as launches:
+    launches.write("started\\n")
 while not Path(__file__).with_name("browser-ready").exists():
     time.sleep(.05)
 time.sleep(3)
@@ -155,11 +166,13 @@ ThreadingHTTPServer(('127.0.0.1', 3210), Tunnel).serve_forever()
         connector_env = {**env, "PATH": str(root) + os.pathsep + env["PATH"]}
         processes.append(start(connector_env, sys.executable, connector))
         wait_http("http://127.0.0.1:3211/")
+        request_connection()
         # The connector browser check uses the actual BUD HTML behind the delayed tunnel.
         config.write_text(config.read_text().replace('bind="127.0.0.1:3210"', 'bind="127.0.0.1:13210"'))
         web = start(env, BINARY, "web")
         processes.append(web)
         subprocess.run(["node", ROOT / "tests/browser-smoke.cjs", "connect"], env=env, check=True)
+        assert (root / "ssh-launches").read_text().splitlines() == ["started"]
         processes[0].send_signal(signal.SIGINT)
         processes[0].wait(timeout=10)
         web.terminate()
@@ -167,6 +180,16 @@ ThreadingHTTPServer(('127.0.0.1', 3210), Tunnel).serve_forever()
         config.write_text(config.read_text().replace('bind="127.0.0.1:13210"', 'bind="127.0.0.1:3210"'))
         processes.append(start(env, BINARY, "web"))
         wait_http(ORIGIN)
+        reused = start(connector_env, sys.executable, connector)
+        processes.append(reused)
+        wait_http("http://127.0.0.1:3211/")
+        request_connection()
+        subprocess.run(["node", ROOT / "tests/browser-smoke.cjs", "reuse"], env=env, check=True)
+        reused.send_signal(signal.SIGINT)
+        reused.wait(timeout=10)
+        wait_http(ORIGIN)
+        assert (root / "ssh-launches").read_text().splitlines() == ["started"]
+        print("Reused local port 3210 without launching SSH and left its listener running.")
         processes.append(start(env, BINARY, "worker"))
         subprocess.run(["node", ROOT / "tests/browser-smoke.cjs", "run"], env=env, check=True)
     finally:

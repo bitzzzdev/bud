@@ -2,6 +2,12 @@
 
 A Rust web API and background commander for running model-assisted work on a VPS. Sign in from a phone or desktop, choose a model, and submit a prompt. The browser can disconnect after submission. PostgreSQL persists the run and the worker keeps executing on the server.
 
+## License
+
+BUD’s original code and documentation are licensed under [DPCL-1.0](LICENSE). Commercial use requires a separate written license from Dev Borah. Third-party components retain their own licenses. See [contributions and attribution](CONTRIBUTIONS.md).
+
+Originally developed by Dev Borah (bitz.dev). [Official website](https://bitz.is-a.dev/)
+
 ## Run lifecycle
 
 The API queues each run and returns its ID. With the native worker enabled, BUD waits for approval and then uses its own tools to inspect, edit, and test the selected project. Runs without a project use a fresh workspace. With the native worker disabled, BUD responds in chat. Previously approved legacy tasks still use their stored worker.
@@ -9,6 +15,8 @@ The API queues each run and returns its ID. With the native worker enabled, BUD 
 The dashboard shows BUD’s visible progress, tool calls, and captured check output as events saved on the VPS. **Interrupt & send** adds your message to the current run. BUD switches to the follow-up after any in-flight tool reaches a saved checkpoint. You can also follow up after the result. Runs remain available on other signed-in devices. The dashboard streams visible model text as it arrives. Independent project reads run in parallel. BUD keeps file edits in order and can start multiple registered checks. It can inspect live output, send input, or signal checks it starts.
 
 Start a new chat for each VPS project. By default, BUD can run four chats at once. Runs in the same project or in nested project directories wait for each other. Switch between active runs in **Project runs** to follow, interrupt, or stop each one independently. Set `max_main_agents` in `desk.toml` to change the limit, then restart the worker.
+
+Open the **⋯** menu in **Project runs** to rename a session or delete it after the run has stopped.
 
 Use the sub-agent icon in the composer to assign a parallel reviewer or collaborator. Add as many assignments as needed. They run in groups of up to eight, share work and replies with BUD, and can propose changes while BUD applies and verifies edits in the approved project.
 
@@ -221,3 +229,5 @@ GitHub builds x86-64 and ARM64 natively and smoke-tests cross builds with
 QEMU. Every asset has a SHA-256 checksum. Version tags publish the artifacts.
 Dev pushes and manual runs build and test the matrix. The VPS installer picks
 the matching ABI when a release asset is available.
+
+The local connector at port 3211 reuses a verified BUD dashboard or existing tunnel on port 3210. It starts SSH when the local port is free.

@@ -6,6 +6,8 @@ let catalog = [];
 let active = null;
 let stream;
 let shownStatus;
+let shownRun;
+let editedRun;
 let usesAgentRuntime = false;
 let activeProject = "";
 let listingSequence = 0;
@@ -21,10 +23,12 @@ const workStages = {
   interrupting: "Follow-up received. Switching at the next safe step…"
 };
 
-async function api(path, data) {
-  const options = data === undefined ? {} : {
-    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)
-  };
+async function api(path, data, method = data === undefined ? "GET" : "POST") {
+  const options = {method};
+  if (data !== undefined) {
+    options.headers = {"Content-Type": "application/json"};
+    options.body = JSON.stringify(data);
+  }
   const response = await fetch("/api/" + path, options);
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -196,7 +200,8 @@ async function listRuns() {
     const button = document.createElement("button");
     button.className = "secondary run-item";
     const title = document.createElement("span");
-    title.textContent = run.prompt;
+    const label = run.name || run.prompt;
+    title.textContent = label;
     const labels = document.createElement("div");
     labels.className = "run-labels";
     labels.append(title);
@@ -207,13 +212,23 @@ async function listRuns() {
       labels.append(project);
     }
     button.append(labels);
-    button.title = [run.prompt, run.project].filter(Boolean).join("\n");
+    button.title = [label, run.project].filter(Boolean).join("\n");
     button.setAttribute("aria-current", String(run.id === active));
     const status = document.createElement("small");
     status.textContent = run.status.replaceAll("_", " ");
     button.append(status);
     button.addEventListener("click", () => viewRun(run.id).catch(error => notice(error.message)));
-    return button;
+    const menu = document.createElement("button");
+    menu.type = "button";
+    menu.className = "secondary icon-button session-menu";
+    menu.textContent = "⋯";
+    menu.title = "Session actions";
+    menu.setAttribute("aria-label", "Session actions for " + label);
+    menu.addEventListener("click", () => editSession(run));
+    const row = document.createElement("div");
+    row.className = "session-row";
+    row.append(button, menu);
+    return row;
   });
   el("runs").replaceChildren(...buttons);
 }
@@ -240,6 +255,9 @@ function updateComposer() {
 }
 
 function setStatus(run) {
+  shownRun = run;
+  el("title").textContent = run.name || "Run activity";
+  el("session-actions").hidden = false;
   activeProject = run.project || "";
   shownStatus = run.status;
   usesAgentRuntime = Boolean(run.agent_runtime);
@@ -267,11 +285,7 @@ function setStatus(run) {
   el("resume").hidden = run.status !== "paused";
   el("resume-note").hidden = run.status !== "paused";
   el("cancel").hidden = terminal.has(run.status) || run.status === "waiting_approval";
-  const done = terminal.has(run.status);
-  el("rename").hidden = !done;
-  el("rename-input").hidden = !done;
-  el("delete-run").hidden = !done;
-  if (done) el("rename-input").value = run.name || run.prompt.slice(0, 60);
+
 }
 async function refreshState(id, generation) {
   const run = await api("runs/" + id);
@@ -346,6 +360,8 @@ async function viewRun(id) {
 }
 
 function newRun(clearUrl = true) {
+  shownRun = undefined;
+  el("session-actions").hidden = true;
   hidePromptTags();
   activeProject = "";
   if (setup?.native) api("skills").then(data => { skillData = data; displayRooms(); }).catch(() => {});
@@ -442,49 +458,49 @@ for (const decision of ["approve", "decline", "cancel", "resume"]) {
   });
 }
 
-el("rename").addEventListener("click", async () => {
-  if (!active) return;
-  const id = active;
-  const name = el("rename-input").value.trim();
-  if (!name) return;
-  el("rename").disabled = true;
-  try {
-    await api("runs/" + id + "/rename", {method: "PATCH", body: JSON.stringify({name})});
-    el("rename-input").value = name;
-    await refreshState(id, selection);
-  } catch (error) {
-    notice(error.message);
-  } finally {
-    el("rename").disabled = false;
-  }
-});
+function editSession(run) {
+  editedRun = run;
+  el("session-name").value = run.name || run.prompt.slice(0, 80);
+  el("session-editor-status").textContent = terminal.has(run.status) ? "" : "Finish or cancel the run before deleting it.";
+  el("session-delete").disabled = !terminal.has(run.status);
+  el("session-editor").showModal();
+  el("session-name").select();
+}
 
-el("delete-run").addEventListener("click", async () => {
-  if (!active || !confirm("Delete this session? This cannot be undone.")) return;
-  const id = active;
-  el("delete-run").disabled = true;
+el("session-actions").addEventListener("click", () => { if (shownRun) editSession(shownRun); });
+el("session-editor-close").addEventListener("click", () => el("session-editor").close());
+el("session-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const {id} = editedRun;
+  const name = el("session-name").value.trim();
+  if (!name) return;
+  const button = event.submitter;
+  button.disabled = true;
   try {
-    await api("runs/" + id, {method: "DELETE"});
-    active = null;
-    el("prompt").value = "";
-    el("thread").replaceChildren();
-    el("thread").hidden = true;
-    el("welcome").hidden = false;
-    el("starters").hidden = false;
-    el("run-options").hidden = false;
-    el("pick-model").hidden = false;
-    for (const field of el("run-options").querySelectorAll("input")) field.disabled = false;
-    el("resume").hidden = true;
-    el("resume-note").hidden = true;
-    el("cancel").hidden = true;
-    el("rename").hidden = true;
-    el("rename-input").hidden = true;
-    el("delete-run").hidden = true;
+    await api("runs/" + id + "/rename", {name}, "PATCH");
+    el("session-editor").close();
+    if (active === id) await refreshState(id, selection);
     await listRuns();
   } catch (error) {
-    notice(error.message);
+    el("session-editor-status").textContent = error.message;
   } finally {
-    el("delete-run").disabled = false;
+    button.disabled = false;
+  }
+});
+el("session-delete").addEventListener("click", async (event) => {
+  if (!confirm("Delete this BUD session and its activity?")) return;
+  const {id} = editedRun;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await api("runs/" + id, undefined, "DELETE");
+    el("session-editor").close();
+    if (active === id) newRun();
+    await listRuns();
+  } catch (error) {
+    el("session-editor-status").textContent = error.message;
+  } finally {
+    button.disabled = false;
   }
 });
 

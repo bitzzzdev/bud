@@ -5,7 +5,6 @@ import ipaddress
 import json
 import os
 import re
-import socket
 import subprocess
 import sys
 import threading
@@ -68,7 +67,7 @@ def prepare_destination():
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         print("Could not load the saved SSH destination.", file=sys.stderr)
 
-    if not sys.stdin.isatty():
+    if not sys.stdin.isatty() or probe_dashboard()[0] != "closed":
         return
     while True:
         try:
@@ -104,15 +103,41 @@ def validated(proposal):
     return {"host": host, "user": user, "port": port, "key": key}
 
 
+def probe_dashboard():
+    connection = http.client.HTTPConnection(DASHBOARD_HOST, DASHBOARD_PORT, timeout=0.5)
+    try:
+        try:
+            connection.connect()
+        except ConnectionRefusedError:
+            return "closed", None
+        except OSError:
+            return "occupied", None
+        try:
+            connection.request("GET", "/")
+            response = connection.getresponse()
+            if response.status == 200 and b"<title>BUD</title>" in response.read(4096):
+                return "ready", 200
+            return "occupied", response.status
+        except (OSError, http.client.HTTPException):
+            return "occupied", None
+    finally:
+        connection.close()
+
+
 def connect(proposal):
     global process, ssh_errors
-    stop()
+    owned = process is not None and process.poll() is None
+    if owned and proposal == current:
+        return
+    if owned:
+        # A destination change replaces only the tunnel this connector launched.
+        stop()
+    state, _ = probe_dashboard()
+    if state != "closed":
+        current.update(proposal)
+        ssh_errors.clear()
+        return
     ssh_errors = deque(maxlen=8)
-    try:
-        with socket.create_connection((DASHBOARD_HOST, DASHBOARD_PORT), timeout=0.25):
-            raise ValueError("Local port 3210 is already in use. Close the existing dashboard or tunnel first.")
-    except OSError:
-        pass
     args = ["ssh", "-F", "/dev/null", "-N", "-T", "-o", "BatchMode=yes", "-o", "ForwardAgent=no",
             "-o", "ExitOnForwardFailure=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8",
             "-p", proposal["port"], "-l", proposal["user"], "-L", "127.0.0.1:3210:127.0.0.1:3210"]
@@ -124,36 +149,29 @@ def connect(proposal):
 
 
 def dashboard_status():
+    state, response = probe_dashboard()
+    owned = process is not None and process.poll() is None
+    if state == "ready":
+        if owned:
+            return "ready", "BUD is reachable through SSH. Opening the dashboard…"
+        return "ready", "Reusing the BUD dashboard on local port 3210. Opening it now…"
+    if state == "occupied":
+        if response == 403 and owned:
+            return "dashboard", "BUD rejected the request. Check its configured web origin on the VPS."
+        if owned:
+            return "dashboard", "SSH tunnel is open. Waiting for BUD to answer on VPS port 3210…"
+        return "dashboard", "Local port 3210 is in use. Waiting for it to answer as BUD…"
     if process is None:
         return "disconnected", "Disconnected."
     status = process.poll()
-    if status is not None:
-        details = "\n".join(ssh_errors.copy()).lower()
-        if "permission denied" in details:
-            return "failed", "SSH authentication failed. Select your private key file or load it into ssh-agent."
-        if "host key verification failed" in details or "host identification has changed" in details:
-            return "failed", "SSH host verification failed. Verify the VPS host key before reconnecting."
-        return "failed", f"SSH exited with status {status}. Check the SSH details and reconnect."
-
-    connection = http.client.HTTPConnection(DASHBOARD_HOST, DASHBOARD_PORT, timeout=0.5)
-    try:
-        connection.connect()
-    except OSError:
+    if status is None:
         return "ssh", f"Opening the SSH tunnel to {current['user']}@{current['host']}…"
-    try:
-        connection.request("GET", "/")
-        response = connection.getresponse()
-        if response.status == 200 and b"<title>BUD</title>" in response.read(4096) and process.poll() is None:
-            return "ready", "BUD is reachable through SSH. Opening the dashboard…"
-        if response.status == 403:
-            return "dashboard", "BUD rejected the request. Check its configured web origin on the VPS."
-        return "dashboard", "The tunnel responded. Waiting for the BUD dashboard on VPS port 3210…"
-    except (OSError, http.client.HTTPException):
-        if any("connect failed" in line.lower() for line in ssh_errors.copy()):
-            return "dashboard", "SSH connected. Waiting for BUD to listen on VPS port 3210…"
-        return "dashboard", "SSH tunnel is open. Waiting for BUD to answer on VPS port 3210…"
-    finally:
-        connection.close()
+    details = "\n".join(ssh_errors.copy()).lower()
+    if "permission denied" in details:
+        return "failed", "SSH authentication failed. Select your private key file or load it into ssh-agent."
+    if "host key verification failed" in details or "host identification has changed" in details:
+        return "failed", "SSH host verification failed. Verify the VPS host key before reconnecting."
+    return "failed", f"SSH exited with status {status}. Check the SSH details and reconnect."
 
 
 CONNECT_SCRIPT = """
@@ -269,7 +287,7 @@ a{{color:#fff;margin-right:12px}}pre{{white-space:pre-wrap;overflow-wrap:anywher
             if action == "disconnect":
                 stop()
                 ssh_errors.clear()
-                return self.answer(200, "Disconnected. Runs continue on the VPS.")
+                return self.answer(200, "Released the managed SSH connection. Runs continue on the VPS.", redirect=False)
             if action != "connect":
                 raise ValueError()
             proposal = validated({name: values[name][0].strip() for name in current})

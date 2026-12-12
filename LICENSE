@@ -1,0 +1,149 @@
+Dev Personal & Commercial License
+
+Version: 1.0
+Effective date: December 7, 2026
+
+Copyright (c) 2026 Dev Borah (Bitupan Borah).
+All rights reserved.
+
+Licensor: Dev Borah
+Developer identities: "dev" / "bitzzdev" / "bitzzzdev" / "bitz.dev"
+Official website: https://bitz.is-a.dev/
+
+---
+
+1. Definitions
+
+For the purposes of this license:
+
+- Software: The original software, source code, binaries, documentation and associated materials distributed under this license.
+- Licensor: Dev Borah, also known as Bitupan Borah, operating under the developer identities listed above.
+- Licensee: Any individual or legal entity exercising permissions granted under this license.
+- Modification: Any alteration, extension, adaptation, translation, or derivative work based on the Software.
+- Commercial Use: Any use primarily associated with business operations, commercial advantage, monetary compensation, or revenue-generating activities.
+
+2. Personal and Non-Commercial Grant
+
+The Licensor grants individuals a worldwide, non-exclusive, royalty-free permission to:
+
+- Use and execute the Software.
+- Study and inspect its source code.
+- Modify and customize the Software.
+- Create derivative works.
+- Use the Software for personal projects.
+- Use the Software for educational and research purposes.
+- Share original or modified versions free of charge.
+
+These permissions apply exclusively to non-commercial purposes and remain subject to all conditions of this license.
+
+3. Modification and Redistribution
+
+Modification and non-commercial redistribution are permitted.
+
+Licensees may publish, distribute, fork, adapt, and maintain modified versions, provided that:
+
+1. The original copyright and license notices are preserved.
+2. A copy of DPCL-1.0 accompanies every redistribution.
+3. Modified versions clearly document significant modifications.
+4. Original authorship is not misrepresented.
+5. The original project is appropriately credited in accompanying documentation.
+6. Redistribution does not remove or circumvent the commercial licensing restrictions.
+
+Modified versions may be distributed under additional terms for independently created contributions, but those terms must not remove or weaken the obligations applying to the original Software.
+
+4. Mandatory Attribution
+
+Every public redistribution of the original Software or a modified version must include appropriate attribution in its accompanying documentation.
+
+Required attribution:
+
+Originally developed by Dev Borah (bitz.dev).
+
+Official website: https://bitz.is-a.dev/
+
+Attribution requirements:
+
+- Preserve the original copyright notice.
+- Include the original author and project attribution in the README or equivalent documentation.
+- Include the applicable DPCL-1.0 license text.
+- Identify significant modifications and their authors where applicable.
+- Do not claim original authorship of the underlying Software.
+
+Attribution in the graphical user interface, application splash screen, or runtime output is not required.
+
+5. Commercial Licensing
+
+Commercial Use is strictly prohibited without a separate commercial license obtained from the Licensor.
+
+Commercial Use includes, without limitation:
+
+- Use within commercial organizations or business operations.
+- Internal business deployment, including employee or enterprise usage.
+- Integration into commercial applications or products.
+- Incorporation into paid services or SaaS platforms.
+- Use in revenue-generating infrastructure or services.
+- Selling, sublicensing, or commercially distributing the Software or modified versions.
+- Providing paid functionality or services that depend on the Software.
+
+A commercial license must be obtained before commencing Commercial Use.
+
+Commercial licensing may be subject to separate pricing, duration, usage limits, deployment rights, redistribution permissions, and contractual conditions.
+
+Possession of a free personal license does not grant commercial rights.
+
+6. Restrictions
+
+Without separate written authorization, Licensees may not:
+
+- Exercise Commercial Use rights.
+- Remove or misrepresent original copyright notices.
+- Claim ownership of the original Software.
+- Distribute the original Software commercially.
+- Circumvent the commercial licensing requirements.
+- Imply sponsorship, endorsement, or affiliation with the Licensor.
+
+Nothing in this section restricts permitted non-commercial modification and redistribution.
+
+7. Intellectual Property and Ownership
+
+The Licensor retains ownership of the original Software and associated intellectual property rights.
+
+This license does not transfer ownership of the original Software to any Licensee.
+
+Third-party contributions and modifications remain subject to their respective ownership rights. However, any distribution containing the original Software remains subject to the applicable requirements of this license.
+
+8. Third-Party Components
+
+Third-party libraries, dependencies, assets, fonts, frameworks, and other incorporated materials may be governed by separate licenses.
+
+Their respective licenses take precedence over this license with respect to those third-party materials.
+
+This license does not claim ownership of third-party intellectual property.
+
+9. Termination
+
+Permissions granted under this license automatically terminate upon a material violation of its terms, subject to applicable law.
+
+Upon termination, the Licensee must cease activities that are no longer authorized.
+
+Permissions may be reinstated through written authorization from the Licensor.
+
+10. Disclaimer of Warranty
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT.
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE LICENSOR SHALL NOT BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR ITS USE.
+
+11. Commercial Licensing and Permissions
+
+For commercial licensing, extended permissions, partnerships, or licensing inquiries:
+
+Licensor: Dev Borah (bitz.dev)
+Website: https://bitz.is-a.dev/
+
+Commercial permissions must be explicitly granted by the Licensor in writing.
+
+---
+
+DPCL-1.0
+Copyright (c) 2026 Dev Borah. All rights reserved.

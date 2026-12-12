@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE INDEX IF NOT EXISTS runs_status_created ON runs(status, created_at);
 CREATE TABLE IF NOT EXISTS events (
     id bigserial PRIMARY KEY,
-    run_id text NOT NULL REFERENCES runs(id),
+    run_id text NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     kind text NOT NULL,
     body text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS skill_supervisor_settings (
 );
 INSERT INTO skill_supervisor_settings (singleton) VALUES (true) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS native_checkpoints (
-    run_id text PRIMARY KEY REFERENCES runs(id),
+    run_id text PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
     state jsonb NOT NULL,
     pending boolean NOT NULL DEFAULT false
 );
@@ -120,7 +120,7 @@ CREATE TABLE IF NOT EXISTS project_policy (
 
 CREATE TABLE IF NOT EXISTS run_collaborators (
     id bigserial PRIMARY KEY,
-    run_id text NOT NULL REFERENCES runs(id),
+    run_id text NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     name text NOT NULL,
     objective text NOT NULL,
     status text NOT NULL DEFAULT 'queued',
@@ -155,3 +155,23 @@ BEGIN
     END IF;
 END $$;
 UPDATE runs SET task=jsonb_set(task, '{worker}', '"agent_runtime"') WHERE task->>'worker'='opencode';
+
+-- Existing installations created these foreign keys without cascade.
+DO $$
+DECLARE
+    child_table text;
+    child_constraint text;
+BEGIN
+    FOREACH child_table IN ARRAY ARRAY['events', 'native_checkpoints', 'run_collaborators'] LOOP
+        child_constraint := child_table || '_run_id_fkey';
+        IF EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid=to_regclass(child_table) AND conname=child_constraint AND confdeltype <> 'c'
+        ) THEN
+            EXECUTE format(
+                'ALTER TABLE %I DROP CONSTRAINT %I, ADD CONSTRAINT %I FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE',
+                child_table, child_constraint, child_constraint
+            );
+        END IF;
+    END LOOP;
+END $$;

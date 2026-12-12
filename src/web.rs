@@ -262,7 +262,7 @@ async fn boundary(State(web): State<Web>, request: Request, next: Next) -> Respo
     let origin = &web.app.config.origin;
     let expected_host = origin.split_once("://").map(|(_, host)| host);
     if headers.get(header::HOST).and_then(|v| v.to_str().ok()) != expected_host
-        || (request.method() == "POST"
+        || (matches!(request.method().as_str(), "POST" | "PATCH" | "DELETE")
             && headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) != Some(origin))
     {
         return error(StatusCode::FORBIDDEN, "Request origin rejected").into_response();
@@ -436,7 +436,7 @@ async fn runs(State(web): State<Web>) -> Api {
     );
     let rows = web.app.db.query(&query, &[]).await.map_err(unavailable)?;
     Ok(Json(json!({"runs":rows.into_iter().map(|row| {
-            let project: String = row.get(6);
+            let project: String = row.get(7);
             let mut run = db::run(row);
             run["project"] = json!(project);
             run
@@ -781,67 +781,46 @@ async fn rename_run(
     Json(input): Json<RenameRequest>,
 ) -> Api {
     let name = input.name.trim();
-    if name.is_empty() || name.len() > 160 || name.contains(' ') {
+    if name.is_empty() || name.len() > 160 || name.contains('\0') {
         return Err(invalid("Enter a session name within 160 bytes"));
     }
     let count = web
         .app
         .db
+        .execute("UPDATE runs SET name=$2 WHERE id=$1", &[&id, &name])
+        .await
+        .map_err(unavailable)?;
+    if count == 0 {
+        return Err(error(StatusCode::NOT_FOUND, "Session not found"));
+    }
+    Ok(Json(json!({"updated":true,"name":name})))
+}
+
+async fn delete_run(State(web): State<Web>, Path(id): Path<String>) -> Api {
+    let count = web.app.db
         .execute(
-            "UPDATE runs SET name=$2 WHERE id=$1 AND status NOT IN ('working','planning','interrupting') RETURNING id",
-            &[&id, &name],
+            "DELETE FROM runs WHERE id=$1 AND status IN ('completed','failed','cancelled','interrupted')",
+            &[&id],
         )
         .await
         .map_err(unavailable)?;
     if count == 0 {
-        return Err(error(
-            StatusCode::CONFLICT,
-            "Only terminal sessions can be renamed. Wait for the run to finish, or cancel it first.",
-        ));
+        let exists = web
+            .app
+            .db
+            .query_opt("SELECT 1 FROM runs WHERE id=$1", &[&id])
+            .await
+            .map_err(unavailable)?
+            .is_some();
+        return Err(if exists {
+            error(
+                StatusCode::CONFLICT,
+                "Finish, cancel, or interrupt the run before deleting its session.",
+            )
+        } else {
+            error(StatusCode::NOT_FOUND, "Session not found")
+        });
     }
-    db::event(
-        &web.app.db,
-        &id,
-        "owner",
-        &format!("Session renamed to '{name}'"),
-    )
-    .await
-    .map_err(unavailable)?;
-    Ok(Json(json!({"updated":true})))
-}
-
-async fn delete_run(State(web): State<Web>, Path(id): Path<String>) -> Api {
-    let status: Option<String> = web
-        .app
-        .db
-        .query_opt("SELECT status FROM runs WHERE id=$1", &[&id])
-        .await
-        .map_err(unavailable)?
-        .map(|row| row.get(0));
-    let Some(status) = status else {
-        return Err(error(StatusCode::NOT_FOUND, "Session not found"));
-    };
-    if !matches!(
-        status.as_str(),
-        "completed" | "failed" | "cancelled" | "interrupted"
-    ) {
-        return Err(error(
-            StatusCode::CONFLICT,
-            "Only terminal sessions can be deleted. Finish, cancel, or interrupt the run first.",
-        ));
-    }
-    let count = web
-        .app
-        .db
-        .execute("DELETE FROM runs WHERE id=$1 RETURNING id", &[&id])
-        .await
-        .map_err(unavailable)?;
-    if count == 0 {
-        return Err(error(StatusCode::NOT_FOUND, "Session not found"));
-    }
-    db::event(&web.app.db, &id, "owner", "Session deleted")
-        .await
-        .map_err(unavailable)?;
     Ok(Json(json!({"deleted":true})))
 }
 

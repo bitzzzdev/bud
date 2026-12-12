@@ -57,9 +57,7 @@
       <div class="run-actions">
         <input id="resume-note" aria-label="Note for BUD" placeholder="Optional note for BUD" maxlength="500" hidden>
         <button id="resume" class="secondary" hidden>Resume</button>
-        <input id="rename-input" aria-label="Rename session" placeholder="Session name" maxlength="160" hidden>
-        <button id="rename" class="secondary" hidden>Rename</button>
-        <button id="delete-run" class="secondary" hidden>Delete</button>
+        <button id="session-actions" type="button" class="secondary icon-button" aria-label="Session actions" title="Session actions" hidden>⋯</button>
 
       </div>
     </header>
@@ -269,6 +267,18 @@
   <p id="terminal-status" role="status"></p>
   <div id="terminal-tabs" role="tablist" aria-label="VPS terminals"></div>
   <div id="terminal-panels"></div>
+</dialog>
+<dialog id="session-editor" aria-labelledby="session-editor-heading">
+  <form id="session-form">
+    <h2 id="session-editor-heading">Session actions</h2>
+    <label>Session name<input id="session-name" maxlength="160" required></label>
+    <p id="session-editor-status" role="status"></p>
+    <div class="session-controls">
+      <button type="button" class="secondary" id="session-editor-close">Close</button>
+      <button type="button" class="secondary" id="session-delete">Delete session</button>
+      <button type="submit">Rename session</button>
+    </div>
+  </form>
 </dialog>
 </body>
 </html>

@@ -8,3 +8,4 @@
 - Preserve existing data and interfaces through the migration. Verify parity before switching the default or retiring a legacy path.
 - Update `.progress.md` with completed work, the exact verification result, and remaining gaps. Use GitHub Actions on `dev` for build and test evidence before promotion.
 - Use BUD Agent's native discovery for the runtime account's `~/.agents/skills/` and the working directory's `AGENTS.md`. Keep composer attachments within the configured BUD Agent project root.
+- Distribute BUD’s original materials with DPCL-1.0 and preserve the licenses and attribution of bundled third-party components.

@@ -8,6 +8,12 @@ const {chromium} = require("playwright");
   const page = await browser.newPage({viewport:{width:390,height:850}});
   try {
     const mode = process.argv[2];
+    if (mode === "reuse") {
+      await page.goto("http://127.0.0.1:3211/");
+      await page.waitForURL("http://127.0.0.1:3210/", {timeout:10000});
+      assert.equal(await page.title(), "BUD");
+      return;
+    }
     if (mode === "connect") {
       await page.goto("http://127.0.0.1:3211/");
       await page.locator("#spinner").waitFor({state:"visible"});
@@ -59,6 +65,11 @@ const {chromium} = require("playwright");
     await page.getByRole("button",{name:"Approve",exact:true}).click();
     await page.getByText("Waiting for the model’s next step.",{exact:true}).waitFor();
     assert.equal(await page.locator("#run-working .spinner").isVisible(), true);
+    await page.locator("#session-actions").click();
+    assert.equal(await page.locator("#session-delete").isDisabled(), true);
+    await page.locator("#session-name").fill("Named fixture session");
+    await page.getByRole("button", {name:"Rename session", exact:true}).click();
+    await page.getByRole("heading", {name:"Named fixture session", exact:true}).waitFor();
     await page.locator("#prompt").fill("Please read the fixture first.");
     await page.getByRole("button",{name:"Interrupt and send follow-up"}).click();
     await page.locator(".streaming").getByText("Reading the selected project file.").waitFor();
@@ -72,6 +83,14 @@ const {chromium} = require("playwright");
     await page.locator("#send").click();
     await page.getByText("Follow-up completed.",{exact:true}).waitFor();
     assert.equal(page.url(),url);
+    await page.locator("#sidebar-toggle").click();
+    await page.getByRole("button", {name:"Session actions for Named fixture session", exact:true}).click();
+    assert.equal(await page.locator("#session-name").inputValue(), "Named fixture session");
+    page.once("dialog", dialog => dialog.accept());
+    await page.locator("#session-delete").click();
+    await page.getByRole("heading", {name:"How can I help you today?"}).waitFor();
+    const deleted = await page.request.get(new URL("/api/runs/" + new URL(url).searchParams.get("run"), url).href);
+    assert.equal(deleted.status(), 404);
     const saved = await page.evaluate(() => api("settings"));
     assert.equal(saved.provider, "fixture");
     assert.equal(saved.model, "fixture");

@@ -256,6 +256,23 @@ base="{model_url}"
         wait(lambda: call(client, bud_url, second)["status"] == "completed")
         call(client, bud_url, overlapping + "/decision", {"decision": "decline"})
         print("Separate projects ran concurrently; a nested project waited for cancellation.")
+        call(client, bud_url, "/api/project-policy", {"auto_approve": True})
+        bad_model = call(client, bud_url, "/api/runs", {
+            "provider": "fixture", "model": "missing-fixture-model",
+            "prompt": "Exercise a failure before any assistant message.", "project": str(project),
+        })
+        failed = f"/api/runs/{bad_model['id']}"
+        wait(lambda: call(client, bud_url, failed)["status"] == "failed")
+        with client.open(bud_url + failed + "/events", timeout=5) as stream:
+            for line in stream:
+                if line.startswith(b"data:"):
+                    event = json.loads(line[5:])
+                    if event["kind"] == "failed":
+                        assert "unavailable in BUD Agent" in event["body"], event
+                        break
+            else:
+                raise AssertionError("No failure diagnostic reached the dashboard")
+        print("The dashboard received a model-availability error from an idle-only failed turn.")
         sample = subprocess.check_output(["ps", "-o", "rss=", "-p", f"{bud.pid},{runtime.pid}"], text=True)
         print("Combined BUD and BUD Agent fixture RSS in KiB:", sum(map(int, sample.split())))
 

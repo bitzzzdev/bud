@@ -254,29 +254,135 @@ pub async fn run(
     let rows = messages(app, &path).await?;
     let turn = current_turn(&rows, &durable_id).ok_or("BUD Agent has not delivered this prompt")?;
     projection.record(app, id, turn).await?;
-    for message in turn {
-        if message["type"] != "assistant" {
-            continue;
-        }
-        if message["error"].is_object() {
-            return Err(
-                "BUD Agent reported a model execution error. Inspect its session for details."
-                    .into(),
-            );
-        }
-        if let Some(parts) = message["content"].as_array() {
-            let reply = parts
-                .iter()
-                .filter(|part| part["type"] == "text")
-                .filter_map(|part| part["text"].as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            if !reply.trim().is_empty() {
-                return Ok(reply.chars().filter(|&c| c != '\0').take(24000).collect());
+    final_reply(turn)
+}
+
+fn final_reply(turn: &[Value]) -> Result<String, String> {
+    // The v2 runtime records terminal outcomes as idle messages, even if model
+    // selection or provider initialization failed before an assistant existed.
+    let idle = turn.iter().find(|message| message["type"] == "idle");
+    if let Some(idle) = idle {
+        match idle["outcome"].as_str() {
+            Some("failed") => return Err(provider_failure(&idle["error"]).into()),
+            Some("interrupted") => {
+                return Err(
+                    "BUD Agent interrupted this response. Send a follow-up to continue.".into(),
+                );
             }
+            _ => {}
         }
     }
-    Err("BUD Agent finished without a visible assistant reply".into())
+    let mut completed_tool = false;
+    let assistants = turn.iter().filter(|message| message["type"] == "assistant");
+    for (index, message) in assistants.enumerate() {
+        if idle.is_none() && index == 0 && message["error"].is_object() {
+            return Err(provider_failure(&message["error"]).into());
+        }
+        if message["error"].is_object() {
+            continue;
+        }
+        let Some(parts) = message["content"].as_array() else {
+            continue;
+        };
+        let reply: String = parts
+            .iter()
+            .filter(|part| part["type"] == "text")
+            .filter_map(|part| part["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+            .chars()
+            .filter(|&c| c != '\0')
+            .take(24000)
+            .collect();
+        if !reply.trim().is_empty() {
+            return Ok(reply);
+        }
+        completed_tool |= parts
+            .iter()
+            .any(|part| part["type"] == "tool" && part["state"]["status"] == "completed");
+    }
+    if completed_tool && idle.is_some_and(|message| message["outcome"] == "succeeded") {
+        return Ok("BUD Agent finished its tool calls. The model did not send a final summary. See Run activity for the tools it used.".into());
+    }
+    Err("The selected model returned no visible text or completed tool calls. Send a follow-up or choose another model.".into())
+}
+
+fn provider_failure(error: &Value) -> &'static str {
+    // Provider error bodies can carry request details. Only use classified
+    // types and HTTP status codes in dashboard activity.
+    match (error["type"].as_str(), error["status"].as_u64()) {
+        (Some("provider.no-route" | "provider.unknown"), _) => {
+            "The selected provider, model, or reasoning effort is unavailable in BUD Agent. Check the agent’s provider configuration or choose another model."
+        }
+        (Some("provider.auth"), _) | (_, Some(401 | 403)) => {
+            "The provider rejected BUD Agent’s credentials or access. Check the agent’s API key and access to the selected model."
+        }
+        (
+            Some(
+                "provider.quota"
+                | "provider.free-limit"
+                | "provider.budget-limit"
+                | "provider.go-limit"
+                | "provider.rate-limit",
+            ),
+            _,
+        )
+        | (_, Some(402 | 429)) => {
+            "The provider reported a rate, usage, or billing limit. Try again later or choose another model."
+        }
+        (Some("provider.content-filter"), _) => {
+            "The provider stopped this response because of its content filter."
+        }
+        (Some("provider.timeout" | "provider.transport" | "provider.unreachable"), _) => {
+            "BUD Agent could not reach the model provider or the request timed out. Check the provider connection and try again."
+        }
+        (Some("provider.invalid-request" | "provider.unsupported-operation"), _)
+        | (_, Some(404)) => {
+            "The provider rejected this model or request. Check the model ID and its supported reasoning effort, or choose another model."
+        }
+        (Some("provider.invalid-output"), _) => {
+            "The provider returned an incomplete or unsupported response. Try again or choose another model."
+        }
+        (Some("provider.internal"), _) | (_, Some(500..=599)) => {
+            "The model provider reported a server error. Try again later or choose another model."
+        }
+        (Some("permission.rejected"), _) => {
+            "BUD Agent stopped because a required permission was denied."
+        }
+        _ => "BUD Agent reported a runtime error. Check the VPS agent log for details.",
+    }
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::final_reply;
+    use serde_json::json;
+
+    #[test]
+    fn idle_failure_takes_precedence_over_partial_text() {
+        let idle = json!({"type":"idle","outcome":"failed","error":{
+            "type":"provider.no-route","message":"private provider diagnostic","response":{"body":"secret"}
+        }});
+        let partial = json!({"type":"assistant","content":[{"type":"text","text":"Starting…"}]});
+        for messages in [vec![idle.clone()], vec![idle, partial]] {
+            let failure = final_reply(&messages).unwrap_err();
+            assert!(failure.contains("unavailable in BUD Agent"));
+            assert!(!failure.contains("private") && !failure.contains("secret"));
+        }
+    }
+
+    #[test]
+    fn successful_tool_only_turn_has_a_result() {
+        let messages = [
+            json!({"type":"idle","outcome":"succeeded"}),
+            json!({"type":"assistant","content":[{"type":"tool","state":{"status":"completed"}}]}),
+        ];
+        assert!(
+            final_reply(&messages)
+                .unwrap()
+                .contains("finished its tool calls")
+        );
+    }
 }
 
 #[derive(Default)]

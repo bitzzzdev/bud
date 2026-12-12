@@ -1,12 +1,15 @@
 name: BUD release binaries
 on:
   push:
-    branches: [dev]
+    branches: [dev, opencode-runtime]
     tags: ['v*.*.*']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  verify-release:
+    if: startsWith(github.ref, 'refs/tags/')
+    uses: ./.github/workflows/ci.yml
   build:
     timeout-minutes: 25
     strategy:
@@ -123,7 +126,7 @@ jobs:
           path: dist/
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, verify-release]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -133,6 +136,21 @@ jobs:
           pattern: release-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: runtime-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/checkout@v4
+        with:
+          path: release-source
+      - name: Validate version and both runtime archives
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' release-source/Cargo.toml | head -1)
+          test "$GITHUB_REF_NAME" = "v$version"
+          cd dist
+          for arch in x86_64 aarch64; do sha256sum -c "bud-opencode-linux-$arch.tar.gz.sha256"; done
       - name: Publish assets
         env:
           GH_TOKEN: ${{ github.token }}

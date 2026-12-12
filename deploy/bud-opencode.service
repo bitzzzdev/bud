@@ -11,7 +11,7 @@ EnvironmentFile=/etc/bud/opencode.env
 Environment=HOME=/var/lib/bud-opencode
 StateDirectory=bud-opencode
 WorkingDirectory=/srv/bud-projects
-ExecStart=/usr/local/bin/opencode serve --hostname 127.0.0.1 --port 4096
+ExecStart=/usr/local/bin/bud-opencode serve --hostname 127.0.0.1 --port 4096
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=yes

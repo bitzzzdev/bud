@@ -2,19 +2,15 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 mapfile -t pin < "$root/opencode.lock"
-if [[ $# != 2 || ! "${pin[0]:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || ! "${pin[2]:-}" =~ ^[0-9a-f]{40}$ ]]; then
-  echo "Usage: tools/build-opencode.sh SOURCE_CHECKOUT OUTPUT_BINARY" >&2
+if [[ $# != 1 || ! "${pin[0]:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Usage: tools/build-opencode.sh OUTPUT_BINARY" >&2
   exit 2
 fi
-source=$(cd -- "$1" && pwd)
-output=$(realpath -m -- "$2")
-actual=$(git -C "$source" rev-parse HEAD)
-if [[ "$actual" != "${pin[2]}" ]]; then
-  printf 'Expected BUD OpenCode source commit %s, found %s.\n' "${pin[2]}" "$actual" >&2
-  exit 1
-fi
-if [[ -n $(git -C "$source" status --porcelain) ]]; then
-  echo "Use a clean OpenCode source checkout." >&2
+source="$root/vendor/opencode"
+output=$(realpath -m -- "$1")
+tree=$(git -C "$root" rev-parse HEAD:vendor/opencode)
+if [[ -n $(git -C "$root" status --porcelain -- vendor/opencode) ]]; then
+  echo "Commit OpenCode source changes before building." >&2
   exit 1
 fi
 bun_version=$(sed -n 's/^[[:space:]]*"packageManager": "bun@\([^"]*\)".*/\1/p' "$source/package.json")
@@ -38,6 +34,9 @@ trap 'rm -rf -- "$scratch"' EXIT
     bun run script/build.ts --skip-install "--outdir=$scratch/dist"
 )
 binary="$scratch/dist/cli-$target/bin/opencode"
-[[ "$("$binary" --version)" == "opencode ${pin[0]}" ]]
-install -D -m 755 "$binary" "$output"
-printf 'Built OpenCode %s from BUD source %s\n' "${pin[0]}" "${pin[2]}"
+actual_version=$("$binary" --version)
+[[ "${actual_version##* }" == "${pin[0]}" ]]
+"$binary" --help | grep -F "BUD runtime command line interface"
+install -D -m 755 "$binary" "$output.new"
+mv -- "$output.new" "$output"
+printf 'Built OpenCode %s from BUD source %s\n' "${pin[0]}" "$tree"

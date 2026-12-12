@@ -51,18 +51,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .opencode
             .as_ref()
             .ok_or("Configure an OpenCode backend first")?;
-        let status = tokio::process::Command::new("opencode")
-            .arg("--server")
-            .arg(&backend.url)
-            .env_clear()
-            .envs(std::env::vars_os().filter(|(name, _)| {
-                ["PATH", "HOME", "TERM", "COLORTERM", "LANG", "SHELL"]
-                    .iter()
-                    .any(|value| name == *value)
-            }))
-            .env("OPENCODE_PASSWORD", std::env::var("BUD_OPENCODE_PASSWORD")?)
-            .status()
-            .await?;
+        let status = tokio::process::Command::new(
+            std::env::var_os("BUD_OPENCODE_BIN").unwrap_or_else(|| "bud-opencode".into()),
+        )
+        .arg("--server")
+        .arg(&backend.url)
+        .env_clear()
+        .envs(std::env::vars_os().filter(|(name, _)| {
+            ["PATH", "HOME", "TERM", "COLORTERM", "LANG", "SHELL"]
+                .iter()
+                .any(|value| name == *value)
+        }))
+        .env("OPENCODE_PASSWORD", std::env::var("BUD_OPENCODE_PASSWORD")?)
+        .status()
+        .await?;
         return if status.success() {
             Ok(())
         } else {

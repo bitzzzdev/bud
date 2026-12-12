@@ -1,7 +1,9 @@
 name: BUD CI
 on:
   push:
+    tags-ignore: ['**']
   pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -46,27 +48,23 @@ jobs:
             target/release/bud.sha256
 
   verify-owned-opencode:
-    if: github.event_name == 'push' && github.ref_name == 'opencode-runtime'
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            architecture: x86_64
+          - runner: ubuntu-24.04-arm
+            architecture: aarch64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - name: Read the BUD source pin
-        id: pin
-        run: |
-          source_commit=$(sed -n '3p' opencode.lock)
-          [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
-          printf 'commit=%s\n' "$source_commit" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.pin.outputs.commit }}
-          path: owned-opencode
-          persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version-file: owned-opencode/package.json
-      - name: Build the pinned BUD-owned runtime
-        run: bash tools/build-opencode.sh owned-opencode "$RUNNER_TEMP/bud-opencode"
+          bun-version-file: vendor/opencode/package.json
+      - name: Build the vendored BUD runtime
+        run: bash tools/build-opencode.sh "$RUNNER_TEMP/bud-opencode"
       - name: Run BUD against the source-built runtime
         run: |
           cargo build --release --locked
@@ -78,3 +76,18 @@ jobs:
           trap '"$pg/pg_ctl" -D "$cluster/data" -m fast -w stop' EXIT
           DATABASE_URL="host=$cluster/socket dbname=postgres user=$(id -un)" \
             BUD_BINARY=target/release/bud OPENCODE_BINARY="$RUNNER_TEMP/bud-opencode" python tests/opencode-smoke.py
+
+      - name: Package the tested runtime
+        env:
+          ARCH: ${{ matrix.architecture }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/runtime-release"
+          name="bud-opencode-linux-$ARCH.tar.gz"
+          tar -czf "$RUNNER_TEMP/runtime-release/$name" -C "$RUNNER_TEMP" bud-opencode -C "$GITHUB_WORKSPACE/vendor/opencode" LICENSE
+          cd "$RUNNER_TEMP/runtime-release"
+          sha256sum "$name" > "$name.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/runtime-release/
+          if-no-files-found: error

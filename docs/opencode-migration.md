@@ -75,16 +75,12 @@ One local fixture run measured **307,588 KiB combined RSS** for the BUD and Open
 
 See [OpenCode’s MIT license](OPENCODE-LICENSE.txt). BUD currently installs the unmodified upstream executable.
 
-## Maintain the BUD copy of OpenCode
+## Maintain the vendored BUD runtime
 
-The [`opencode-source` branch](https://github.com/bitzzzdev/bud/tree/opencode-source) contains the complete OpenCode v2.5.1 source tree, including its MIT license. It starts from the exact upstream Git tree `8b1dd24541dbd1f9e82efed1aa6778fb265bf5de`. Its history starts at BUD's import commit. Future changes belong on this branch and are selected manually.
+The full OpenCode source is tracked in `vendor/opencode`. The baseline is the exact stable v2.5.1 source import recorded in `opencode.lock`. The vendored tree includes upstream license notices. BUD owns subsequent changes to this directory.
 
-```bash
-git clone --single-branch --branch opencode-source https://github.com/bitzzzdev/bud.git bud-opencode-source
-# From the BUD integration checkout
-bash setup-opencode.sh --source bud-opencode-source
-```
+Install the Bun version in `vendor/opencode/package.json` and run `bash setup-opencode.sh --source` from the BUD checkout. The build writes `bud-opencode`. Set `BUD_OPENCODE_BIN` to choose an output path, including `/usr/local/bin/bud-opencode` for the systemd template. The published upstream binary installer remains available for the preview baseline. Set `"update": "disable"` in the runtime's config to select backend updates manually.
 
-Install the Bun version specified by the source checkout's `package.json` first. Set `"update": "disable"` in the OpenCode service account configuration so deployed binaries change only when BUD maintainers replace them. The installer verifies the BUD-owned Git commit, runs a frozen dependency install, and builds for the local Linux architecture. Set the runtime version in the first line of BUD's `opencode.lock` only when you deliberately change it. Record the selected BUD-owned source commit in its third line. The source-build CI job compiles and tests that checkout with BUD. The original upstream commit in the second line records the import's provenance. `tools/archive-opencode.sh` can archive the selected BUD-owned commit for an offline backup. The upstream installer remains available to install the original v2.5.1 baseline.
+The branding edits cover document and session titles, manifest names, terminal home branding, and CLI help. OpenCode package and protocol identifiers retain their upstream spelling for compatibility. BUD's web UI exposes project skill tagging and the configuration fields supported by the pinned API. See the parity matrix for remaining migration work.
 
-In the BUD dashboard, choose an OpenCode project and open **Project & attachments → Tag OpenCode skills** to attach discovered skills. **Settings → OpenCode runtime** applies global patches supported by v2.5.1's configuration API. This covers shell selection, agent model defaults, and the MCP apps and environment secrets flags. Other settings use OpenCode's configuration files and native interfaces.
+For releases, CI builds and exercises the runtime natively on Linux x86_64 and ARM64. A matching BUD version tag gates publishing on the full test workflow and the existing BUD build matrix. Runtime artifacts ship as `bud-opencode-linux-<arch>.tar.gz` with SHA-256 checksums. Back up the versioned source with `bash tools/archive-opencode.sh`.

@@ -256,12 +256,13 @@ base="{model_url}"
         wait(lambda: call(client, bud_url, second)["status"] == "completed")
         call(client, bud_url, overlapping + "/decision", {"decision": "decline"})
         print("Separate projects ran concurrently; a nested project waited for cancellation.")
-        call(client, bud_url, "/api/project-policy", {"auto_approve": True})
         bad_model = call(client, bud_url, "/api/runs", {
             "provider": "fixture", "model": "missing-fixture-model",
             "prompt": "Exercise a failure before any assistant message.", "project": str(project),
         })
         failed = f"/api/runs/{bad_model['id']}"
+        wait(lambda: call(client, bud_url, failed)["status"] == "waiting_approval")
+        call(client, bud_url, failed + "/decision", {"decision": "approve"})
         wait(lambda: call(client, bud_url, failed)["status"] == "failed")
         with client.open(bud_url + failed + "/events", timeout=5) as stream:
             for line in stream:

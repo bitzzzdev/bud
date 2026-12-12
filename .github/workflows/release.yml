@@ -144,12 +144,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: release-source
-      - name: Validate version and both runtime archives
+      - name: Validate version and all release archives
         run: |
           set -euo pipefail
           version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' release-source/Cargo.toml | head -1)
           test "$GITHUB_REF_NAME" = "v$version"
           cd dist
+          for arch in x86_64 aarch64 i686 armv7 armv5te powerpc powerpc64 powerpc64le riscv64 s390x sparc64; do
+            sha256sum -c "bud-linux-$arch.tar.gz.sha256"
+            test "$(tar -xOf "bud-linux-$arch.tar.gz" bud-version)" = "$version"
+          done
           for arch in x86_64 aarch64; do sha256sum -c "bud-opencode-linux-$arch.tar.gz.sha256"; done
       - name: Publish assets
         env:

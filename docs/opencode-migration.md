@@ -53,7 +53,7 @@ Loopback and HTTP authentication are transport controls. Workspace permissions a
 
 ## Run the opt-in integration
 
-1. Install the pinned runtime on Linux x86_64 or ARM64 with `bash setup-opencode.sh --source`. To install it system-wide, supply `BUD_OPENCODE_BIN=/usr/local/bin/bud-opencode` from an account that can write there. Retain the previous runtime binary and data backup when testing an update.
+1. Install the pinned runtime on Linux x86_64 or ARM64 with `bash setup-opencode.sh --release v0.4.7-rc.1`. The installer selects the matching BUD release archive and checks its checksum. Use `bash setup-opencode.sh --source` to build from the checkout. To install it system-wide, supply `BUD_OPENCODE_BIN=/usr/local/bin/bud-opencode` from an account that can write there. Retain the previous runtime binary and data backup when testing an update.
 2. Create a dedicated `bud-opencode` service account. Give it access to the projects selected for this phase. Install `deploy/bud-opencode.service` and supply a root-readable `/etc/bud/opencode.env` containing a random, unique `OPENCODE_PASSWORD`. Configure models and keys in OpenCode under that account using its native configuration and credential management. Make the chosen provider/model IDs match the BUD run selection.
 3. In `desk.toml`, enable `[opencode]` with `url = "http://127.0.0.1:4096"` and an absolute `project_root`. Supply the matching password as `BUD_OPENCODE_PASSWORD` in BUD's protected environment. The service files assume a project root of `/srv/bud-projects`. Adjust `WorkingDirectory` and `ReadWritePaths` together when using another directory.
 4. Stop the previous BUD web and worker instances before starting the combined server on the same origin. Install `deploy/bud-server.service`, or run `bud server` with the same `DATABASE_URL`, owner password hash, runtime password, and config. Systemd supervises the private runtime separately so BUD restarts and browser/terminal exits leave OpenCode session storage intact. Use an `ExecStart` override with `--web`, `--tui`, or both to enable those interfaces.
@@ -73,7 +73,7 @@ The Linux x86_64 smoke test passed against v2.5.1. It exercised all four server 
 
 One local fixture run measured **307,588 KiB combined RSS** for the BUD and OpenCode processes after the concurrent workload. This is a point-in-time development measurement and excludes PostgreSQL, provider inference, and any separate tool subprocesses. Production idle/peak CPU and memory measurements are still needed.
 
-See [OpenCode’s MIT license](OPENCODE-LICENSE.txt). BUD currently installs the unmodified upstream executable.
+The baseline installer can still install the unmodified upstream executable for compatibility testing. See [OpenCode’s MIT license](OPENCODE-LICENSE.txt).
 
 ## Maintain the vendored BUD runtime
 
